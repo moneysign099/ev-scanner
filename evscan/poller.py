@@ -30,6 +30,7 @@ class PollConfig:
     min_interval: timedelta = timedelta(minutes=5)
     reserve_credits: int = 20                  # never spend below this
     use_kalshi: bool = True
+    send_push: bool = True
 
 
 @dataclass
@@ -101,6 +102,14 @@ def poll_once(store: Store, odds: OddsApiClient, kalshi: KalshiClient | None,
     prev_live = {e.edge_key for e in store.live_edges()}
     store.upsert_edges(run_id, edges, now)
     new = [e for e in edges if edge_key(e) not in prev_live]
+    if new and cfg.send_push:
+        tokens = store.push_tokens()
+        if tokens:
+            from .notify import send_alerts
+            sent, dead = send_alerts(new, tokens)
+            for t in dead:
+                store.drop_push_token(t)
+            log.info("push: %d sent, %d dead tokens removed", sent, len(dead))
     tracked = store.edge_event_ids(now)
     store.save_fair_lines(fair, {e.event_id: e for e in events}, now, only_events=tracked)
     settled = store.settle_closing_lines(now)

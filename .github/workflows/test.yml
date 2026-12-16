@@ -21,6 +21,25 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -e ".[dev,postgres]"
+      - name: Mimic Supabase's anon role
+        run: PGPASSWORD=postgres psql -h localhost -U postgres -c "create role anon nologin"
       - run: pytest -q
         env:
           EVSCAN_TEST_PG: postgresql://postgres:postgres@localhost:5432/postgres
+
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npx eslint .
