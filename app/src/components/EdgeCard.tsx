@@ -1,0 +1,71 @@
+import { router } from 'expo-router';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+
+import { bookName, money, pct, pick, startTime, toAmerican } from '@/lib/format';
+import { useTheme } from '@/lib/theme';
+import type { EdgeRow } from '@/lib/types';
+
+export function EdgeCard({ edge }: { edge: EdgeRow }) {
+  const t = useTheme();
+  const fairDecimal = 1 / edge.fair_prob;
+  return (
+    <Pressable
+        onPress={() => router.push({ pathname: '/edge/[key]', params: { key: edge.edge_key } })}
+        accessibilityRole="button"
+        style={({ pressed }) => [
+          styles.card,
+          { backgroundColor: t.card, borderColor: t.border, opacity: pressed ? 0.7 : 1 },
+        ]}
+      >
+        <View style={styles.row}>
+          <View style={[styles.evBadge, { backgroundColor: t.goodBg }]}>
+            <Text style={[styles.ev, { color: t.good }]}>{pct(edge.ev, 1, true)}</Text>
+          </View>
+          <View style={styles.main}>
+            <Text style={[styles.pick, { color: t.text }]} numberOfLines={1}>
+              {pick(edge)}
+            </Text>
+            <Text style={[styles.sub, { color: t.muted }]} numberOfLines={1}>
+              {edge.away_team} @ {edge.home_team}
+            </Text>
+          </View>
+          <View style={styles.right}>
+            <Text style={[styles.odds, { color: t.text }]}>{toAmerican(edge.decimal_odds)}</Text>
+            <Text style={[styles.sub, { color: t.muted }]}>fair {toAmerican(fairDecimal)}</Text>
+          </View>
+        </View>
+        <View style={[styles.row, styles.footer, { borderTopColor: t.border }]}>
+          <Text style={[styles.meta, { color: t.text }]}>{bookName(edge.book)}</Text>
+          <Text style={[styles.meta, { color: t.muted }]}>
+            {edge.sport.toUpperCase()} · {startTime(edge.commence_time)}
+          </Text>
+          <Text style={[styles.meta, { color: t.text }]}>Stake {money(edge.stake)}</Text>
+        </View>
+        {edge.kalshi_ticker && edge.kalshi_price !== null ? (
+          <Text style={[styles.kalshi, { color: t.muted }]} numberOfLines={1}>
+            Buy {edge.kalshi_side?.toUpperCase()} {edge.kalshi_ticker} at {Math.round(edge.kalshi_price * 100)}¢
+            {edge.kalshi_size !== null ? ` · ${edge.kalshi_size} available` : ''}
+          </Text>
+        ) : null}
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: { borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, padding: 14, gap: 10 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  evBadge: { borderRadius: 8, paddingHorizontal: 8, paddingVertical: 6, minWidth: 64, alignItems: 'center' },
+  ev: { fontSize: 16, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  main: { flex: 1, gap: 2 },
+  pick: { fontSize: 16, fontWeight: '600' },
+  sub: { fontSize: 13 },
+  right: { alignItems: 'flex-end', gap: 2 },
+  odds: { fontSize: 17, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  footer: {
+    justifyContent: 'space-between',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: 8,
+  },
+  meta: { fontSize: 13 },
+  kalshi: { fontSize: 12 },
+});

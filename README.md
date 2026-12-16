@@ -3,8 +3,12 @@
 Finds +EV sports bets by comparing US sportsbook and Kalshi prices to a fair
 line made from Pinnacle's odds with the vig removed.
 
-Phase 1 of the +EV betting app: a command-line scanner. A backend service and
-the Expo mobile app come next and will reuse this code.
+Three parts:
+
+- `evscan` (this folder): the scanner, a command-line tool.
+- `evscan poll`: the backend that runs the scanner on a schedule into
+  Postgres/Supabase and sends push alerts (below).
+- `app/`: the Expo mobile app that shows the bets ([app/README.md](app/README.md)).
 
 ## Setup
 
@@ -74,7 +78,12 @@ Each cycle:
    best early sign the edges are real.
 
 Tables: `runs`, `edges`, `fair_snapshots`, `push_tokens` (created
-automatically).
+automatically). On Postgres it also creates the views the app reads
+(`live_edges`, `clv_summary`, `last_run`) and row-level security so Supabase's
+public anon key can only read bets and register push tokens.
+
+New edges at or above each phone's chosen EV are pushed through Expo's push
+service; tokens Expo reports as unregistered are removed.
 
 ### Running it on a schedule
 

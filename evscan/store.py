@@ -82,6 +82,45 @@ create table if not exists push_tokens (
 );
 """
 
+# Postgres only: read-only views for the mobile app and row-level security so
+# Supabase's public "anon" key can read edges and register push tokens, nothing more.
+APP_SQL = """
+create or replace view live_edges with (security_invoker = true) as
+    select e.* from edges e
+    where e.last_run_id = (select max(id) from runs where status = 'ok')
+      and e.commence_time > now();
+
+create or replace view clv_summary with (security_invoker = true) as
+    select count(*) as settled, avg(clv) as avg_clv,
+           sum(case when clv > 0 then 1 else 0 end) as beat_close
+    from edges where clv is not null;
+
+create or replace view last_run with (security_invoker = true) as
+    select id, started_at, finished_at, sports, credits_left, events, kalshi_matched, edges
+    from runs where status = 'ok' order by id desc limit 1;
+
+alter table runs enable row level security;
+alter table edges enable row level security;
+alter table fair_snapshots enable row level security;
+alter table push_tokens enable row level security;
+
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    drop policy if exists anon_read on runs;
+    create policy anon_read on runs for select to anon using (true);
+    drop policy if exists anon_read on edges;
+    create policy anon_read on edges for select to anon using (true);
+    drop policy if exists anon_register on push_tokens;
+    create policy anon_register on push_tokens for insert to anon with check (true);
+    drop policy if exists anon_update on push_tokens;
+    create policy anon_update on push_tokens for update to anon using (true) with check (true);
+    grant select on live_edges, clv_summary, last_run to anon;
+    grant select on runs, edges to anon;
+    grant insert, update on push_tokens to anon;
+  end if;
+end $$;
+"""
+
 PG_TYPES = {"serial": "bigint generated always as identity", "ts": "timestamptz",
             "real": "double precision"}
 SQLITE_TYPES = {"serial": "integer", "ts": "text", "real": "real"}
@@ -156,6 +195,7 @@ class Store:
         ddl = SCHEMA.format(**(PG_TYPES if self.is_pg else SQLITE_TYPES))
         if self.is_pg:
             self.conn.execute(ddl)
+            self.conn.execute(APP_SQL)
         else:
             self.conn.executescript(ddl)
         self.commit()
@@ -269,6 +309,13 @@ class Store:
             done += 1
         self.commit()
         return done
+
+    def push_tokens(self) -> list[tuple[str, float]]:
+        return [(t, m) for t, m in self.execute("select token, min_ev from push_tokens").fetchall()]
+
+    def drop_push_token(self, token: str):
+        self.execute("delete from push_tokens where token = ?", (token,))
+        self.commit()
 
     def clv_summary(self) -> dict:
         row = self.execute("""select count(*), avg(clv), sum(case when clv > 0 then 1 else 0 end)

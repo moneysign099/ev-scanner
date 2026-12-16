@@ -49,7 +49,7 @@ def store(request, tmp_path):
             pytest.skip("set EVSCAN_TEST_PG to a Postgres URL to run")
         s = Store(url)
         for t in ("runs", "edges", "fair_snapshots", "push_tokens"):
-            s.execute(f"drop table if exists {t}")
+            s.execute(f"drop table if exists {t} cascade")
         s.commit()
     s.init_schema()
     yield s
@@ -112,3 +112,57 @@ def test_budget_interval():
     # paid plan: floor at the minimum interval
     assert budget_interval(5_000_000, 9, now, cfg) == cfg.min_interval
     assert budget_interval(25, 9, now, cfg) == timedelta.max
+
+
+def test_supabase_anon_role_can_read_but_not_write(store):
+    if not store.is_pg:
+        pytest.skip("Postgres only")
+    has_anon = store.execute("select 1 from pg_roles where rolname = 'anon'").fetchone()
+    if not has_anon:
+        pytest.skip("no anon role (create one to mimic Supabase)")
+    store.init_schema()   # rerun so the grants apply now that anon exists
+    poll_once(store, FakeOdds(100_000), FakeKalshi(), scan_cfg(),
+              PollConfig(sports=SPORTS, horizon=timedelta(days=14)), now=SNAP)
+    store.execute("set role anon")
+    try:
+        assert store.execute("select count(*) from edges").fetchone()[0] > 0
+        store.execute("select * from clv_summary").fetchone()
+        store.execute("insert into push_tokens (token, created_at) values ('ExponentPushToken[x]', now())")
+        import psycopg
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            store.execute("delete from edges")
+    finally:
+        store.conn.rollback()
+        store.execute("reset role")
+
+
+def test_alerts_respect_min_ev_and_drop_dead_tokens():
+    from evscan.notify import send_alerts
+
+    class Resp:
+        def __init__(self, n):
+            self.n = n
+        def raise_for_status(self):
+            pass
+        def json(self):
+            return {"data": [{"status": "ok"}] * (self.n - 1)
+                    + [{"status": "error", "details": {"error": "DeviceNotRegistered"}}]}
+
+    class Session:
+        def __init__(self):
+            self.sent = []
+        def post(self, url, json, timeout):
+            self.sent += json
+            return Resp(len(json))
+
+    odds = FakeOdds(100_000)
+    events = []
+    for sport in SPORTS:
+        events += odds.get_odds(sport)
+    from evscan.scan import find_edges
+    edges = find_edges(events, scan_cfg(), now=SNAP)
+    s = Session()
+    sent, dead = send_alerts(edges, [("tok-low", 0.0), ("tok-high", 0.99)], session=s)
+    assert {m["to"] for m in s.sent} == {"tok-low"}
+    assert len(s.sent) == len(edges) and sent == len(edges) - 1 and dead == ["tok-low"]
+    assert s.sent[0]["title"].startswith("+")
