@@ -35,6 +35,23 @@
     "scheme": "evscanner",
     "experiments": {
       "typedRoutes": true
+    },
+    "owner": "moneysign",
+    "runtimeVersion": {
+      "policy": "sdkVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/10cb7885-21c5-455c-bfa2-e470525fc7b4"
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "10cb7885-21c5-455c-bfa2-e470525fc7b4"
+      }
     }
   }
 }
