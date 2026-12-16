@@ -46,6 +46,51 @@ available). Their odds already include Kalshi's taker fee
 (0.07 x P x (1 - P) per contract, rounded up per order; `--kalshi-contracts`
 sets the order size used for the rounding).
 
+## Backend poller
+
+`evscan poll` runs one scan and writes it to a database; `evscan report` shows
+the live edges and closing-line value (CLV) so far.
+
+```bash
+python -m evscan poll                       # SQLite file evscan.db
+python -m evscan poll --loop --every 5      # keep running
+DATABASE_URL=postgresql://... python -m evscan poll   # Postgres / Supabase
+python -m evscan report
+```
+
+Each cycle:
+
+1. Asks The Odds API which sports have games in the next 36 hours (free call).
+2. Checks the credit budget. Remaining credits are spread over the rest of the
+   month, so on the free plan (500) a paid scan happens about every 8 to 14
+   hours; on the $30 plan (20,000) about every 20 minutes; on the $119 plan, every
+   5 minutes (`--min-interval`). Skipped cycles cost nothing.
+3. Scans, then upserts edges keyed by game, book, market, side and line, so an
+   edge seen in many runs is one row with `first_seen_at`, `last_seen_at` and
+   `best_ev`. New edges are printed (and will drive push alerts).
+4. Saves fair-line snapshots for games that have had an edge, and once a game
+   starts records the last fair line before it as the closing line, with
+   `clv = closing fair prob x odds taken - 1`. Positive average CLV is the
+   best early sign the edges are real.
+
+Tables: `runs`, `edges`, `fair_snapshots`, `push_tokens` (created
+automatically).
+
+### Running it on a schedule
+
+`.github/workflows/poll.yml` runs `evscan poll` every 30 minutes on GitHub
+Actions. That uses about 1,440 of the 2,000 free Actions minutes a private repo
+gets each month, and matches the free and $30 Odds API plans. For 5-minute
+polling on a bigger plan, run `evscan poll --loop` on a small server instead.
+It needs two repository secrets:
+
+- `ODDS_API_KEY`
+- `DATABASE_URL`: a Postgres URL. With Supabase use the **session pooler**
+  connection string (port 5432 on `pooler.supabase.com`); the direct
+  connection is IPv6-only and GitHub runners can't reach it.
+
+Without both secrets the workflow exits quietly.
+
 ## How it works
 
 1. **Fetch.** The Odds API `/odds` for each sport: Pinnacle plus nine US books,

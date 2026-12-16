@@ -67,6 +67,17 @@ class OddsApiClient:
         self.requests_used: str | None = None
         self.last_payload: list[dict] | None = None
 
+    def get_event_times(self, sport: str) -> list[datetime]:
+        """Start times of upcoming games. The /events endpoint costs no credits."""
+        sport_key = SPORTS.get(sport, sport)
+        resp = self.session.get(f"{BASE_URL}/sports/{sport_key}/events",
+                                params={"apiKey": self.api_key, "dateFormat": "iso"},
+                                timeout=self.timeout)
+        if resp.status_code == 401:
+            raise RuntimeError("The Odds API rejected the key (401). Check ODDS_API_KEY.")
+        resp.raise_for_status()
+        return [parse_time(e["commence_time"]) for e in resp.json()]
+
     def get_odds(self, sport: str, regions=("us", "eu"), markets=("h2h", "spreads", "totals"),
                  bookmakers: list[str] | None = None) -> list[Event]:
         sport_key = SPORTS.get(sport, sport)
