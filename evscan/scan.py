@@ -32,7 +32,7 @@ class ScanConfig:
     max_quote_age: timedelta = timedelta(minutes=10)
     consensus_min_books: int = 3    # fallback fair line when the sharp book is missing
     allow_consensus: bool = True
-    target_books: set[str] | None = field(default_factory=lambda: set(US_BOOKS))  # None = all
+    target_books: set[str] | None = field(default_factory=lambda: {"kalshi"})  # None = all
     bankroll: float = 1000.0
     kelly_multiplier: float = 0.25
     max_stake_fraction: float = 0.02
@@ -42,6 +42,8 @@ class ScanConfig:
 def group_key(q: Quote) -> tuple:
     """Quotes that price the same proposition share a key: the two sides of a
     spread share the home team's line; both sides of a total share the total."""
+    if q.book == "kalshi" and q.market != "h2h":
+        return (q.market, q.point)      # a Kalshi ladder rung is its own proposition
     if q.market == "spreads" and q.point is not None:
         home_line = q.point if q.outcome == q.home_team else -q.point
         return (q.market, round(home_line, 2))
@@ -160,5 +162,28 @@ def find_edges(events: list[Event], cfg: ScanConfig, now: datetime | None = None
                 if key not in best or edge.ev > best[key].ev:
                     best[key] = edge
             edges.extend(best.values())
+    edges.sort(key=lambda e: e.ev, reverse=True)
+    return edges
+
+
+def find_ladder_edges(priced, cfg: ScanConfig, now: datetime | None = None,
+                      fair_out: list[FairLine] | None = None) -> list[Edge]:
+    """Edges among priced Kalshi ladder quotes (spreads, totals, props)."""
+    now = now or datetime.now(timezone.utc)
+    edges = []
+    for pq in priced:
+        q = pq.quote
+        if q.commence_time <= now:
+            continue
+        if fair_out is not None:
+            fair_out.append(FairLine(q.event_id, q.market, q.point, q.outcome, pq.fair_prob,
+                                     pq.source))
+        ev_ = ev_per_dollar(pq.fair_prob, q.decimal)
+        if not (cfg.min_edge <= ev_ <= cfg.max_edge):
+            continue
+        k = kelly_fraction(pq.fair_prob, q.decimal)
+        stake = cfg.bankroll * min(k * cfg.kelly_multiplier, cfg.max_stake_fraction)
+        source = pq.source if pq.exact else f"{pq.source}+model"
+        edges.append(Edge(q, pq.fair_prob, source, ev_, k, round(stake, 2), None))
     edges.sort(key=lambda e: e.ev, reverse=True)
     return edges

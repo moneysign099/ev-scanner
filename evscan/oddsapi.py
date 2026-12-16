@@ -51,6 +51,7 @@ def parse_events(payload: list[dict], sport: str) -> list[Event]:
                         home_team=ev["home_team"], away_team=ev["away_team"],
                         book=bm["key"], market=mk["key"], outcome=oc["name"],
                         point=oc.get("point"), decimal=float(price), last_update=updated,
+                        player=oc.get("description"),
                     ))
         events.append(Event(ev["id"], sport, commence, ev["home_team"], ev["away_team"], quotes))
     return events
@@ -73,10 +74,37 @@ class OddsApiClient:
         resp = self.session.get(f"{BASE_URL}/sports/{sport_key}/events",
                                 params={"apiKey": self.api_key, "dateFormat": "iso"},
                                 timeout=self.timeout)
-        if resp.status_code == 401:
-            raise RuntimeError("The Odds API rejected the key (401). Check ODDS_API_KEY.")
+        self._track(resp)
         resp.raise_for_status()
         return [parse_time(e["commence_time"]) for e in resp.json()]
+
+    def get_event_odds(self, sport: str, event: Event, markets: list[str],
+                       bookmakers: list[str]) -> list[Quote]:
+        """Player props for one game. Costs one credit per market returned
+        (ten named books bill as one region)."""
+        sport_key = SPORTS.get(sport, sport)
+        resp = self.session.get(
+            f"{BASE_URL}/sports/{sport_key}/events/{event.event_id}/odds",
+            params={"apiKey": self.api_key, "markets": ",".join(markets), "oddsFormat": "decimal",
+                    "dateFormat": "iso", "bookmakers": ",".join(bookmakers)},
+            timeout=self.timeout)
+        self._track(resp)
+        if resp.status_code == 404:
+            return []
+        resp.raise_for_status()
+        payload = resp.json()
+        payload.setdefault("home_team", event.home_team)
+        payload.setdefault("away_team", event.away_team)
+        payload.setdefault("commence_time", event.commence_time.isoformat())
+        return parse_events([payload], sport)[0].quotes
+
+    def _track(self, resp):
+        self.requests_remaining = resp.headers.get("x-requests-remaining", self.requests_remaining)
+        self.requests_used = resp.headers.get("x-requests-used", self.requests_used)
+        if resp.status_code == 401:
+            raise RuntimeError("The Odds API rejected the key (401). Check ODDS_API_KEY.")
+        if resp.status_code == 429:
+            raise RuntimeError("The Odds API quota or rate limit hit (429).")
 
     def get_odds(self, sport: str, regions=("us", "eu"), markets=("h2h", "spreads", "totals"),
                  bookmakers: list[str] | None = None) -> list[Event]:
@@ -94,12 +122,7 @@ class OddsApiClient:
             params["regions"] = ",".join(regions)
         resp = self.session.get(f"{BASE_URL}/sports/{sport_key}/odds", params=params,
                                 timeout=self.timeout)
-        self.requests_remaining = resp.headers.get("x-requests-remaining", self.requests_remaining)
-        self.requests_used = resp.headers.get("x-requests-used", self.requests_used)
-        if resp.status_code == 401:
-            raise RuntimeError("The Odds API rejected the key (401). Check ODDS_API_KEY.")
-        if resp.status_code == 429:
-            raise RuntimeError("The Odds API quota or rate limit hit (429).")
+        self._track(resp)
         resp.raise_for_status()
         log.info("odds api %s: %d events, %s credits left", sport_key, len(resp.json()),
                  self.requests_remaining)

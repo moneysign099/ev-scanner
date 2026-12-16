@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { bookName, money, pct, pick, startTime, toAmerican } from '@/lib/format';
+import { marketName, money, pct, pick, startTime, toAmerican } from '@/lib/format';
 import { useTheme } from '@/lib/theme';
 import type { EdgeRow } from '@/lib/types';
 
@@ -35,7 +35,7 @@ export function EdgeCard({ edge }: { edge: EdgeRow }) {
           </View>
         </View>
         <View style={[styles.row, styles.footer, { borderTopColor: t.border }]}>
-          <Text style={[styles.meta, { color: t.text }]}>{bookName(edge.book)}</Text>
+          <Text style={[styles.meta, { color: t.text }]}>{marketName(edge.market)}</Text>
           <Text style={[styles.meta, { color: t.muted }]}>
             {edge.sport.toUpperCase()} · {startTime(edge.commence_time)}
           </Text>

@@ -7,7 +7,9 @@ import pytest
 
 from evscan.kalshi import group_games
 from evscan.oddsapi import parse_events
-from evscan.poller import PollConfig, budget_interval, poll_once
+from evscan.ladders import parse_rungs
+from evscan.match import match_games
+from evscan.poller import PollConfig, budget_interval, poll_once, run_requests
 from evscan.scan import ScanConfig
 from evscan.store import Store
 
@@ -20,23 +22,56 @@ class FakeOdds:
     """Replays the live fixture and counts credits like The Odds API."""
     def __init__(self, credits=400):
         self.credits = credits
+        self.used = 0
         self.requests_remaining = None
+        self.requests_used = None
         self.calls = 0
+        self.prop_calls = []
+
+    def _spend(self, n):
+        self.credits -= n
+        self.used += n
+        self.requests_remaining, self.requests_used = str(self.credits), str(self.used)
 
     def get_event_times(self, sport):
+        self.requests_remaining, self.requests_used = str(self.credits), str(self.used)
         return [parse_events([e], sport)[0].commence_time
                 for e in json.loads((LIVE / f"odds_{sport}.json").read_text())]
 
     def get_odds(self, sport, bookmakers=None, **_):
         self.calls += 1
-        self.credits -= 3
-        self.requests_remaining = str(self.credits)
+        self._spend(3)
         return parse_events(json.loads((LIVE / f"odds_{sport}.json").read_text()), sport)
+
+    def get_event_odds(self, sport, event, markets, bookmakers=None):
+        self.prop_calls.append((event.event_id, tuple(markets)))
+        self._spend(len(markets))
+        return []
+
+
+def kalshi_games(sport):
+    return group_games(json.loads((LIVE / f"kalshi_{sport}.json").read_text())["markets"], sport)
 
 
 class FakeKalshi:
+    """Replays the fixture's Kalshi games and adds an over and a points prop for
+    the first matched NBA game (the prop gives the scan a reason to buy props)."""
     def get_games(self, sport):
-        return group_games(json.loads((LIVE / f"kalshi_{sport}.json").read_text())["markets"], sport)
+        return kalshi_games(sport)
+
+    def get_rungs(self, sport):
+        if sport != "nba":
+            return []
+        events = parse_events(json.loads((LIVE / "odds_nba.json").read_text()), "nba")
+        game = next(iter(match_games(kalshi_games("nba"), events).values()))[0]
+        suffix = game.event_ticker.split("-", 1)[1]
+
+        def m(series, strike, sub):
+            return {"ticker": f"{series}-{suffix}-{strike}", "event_ticker": f"{series}-{suffix}",
+                    "floor_strike": strike, "strike_type": "greater", "yes_sub_title": sub,
+                    "yes_ask_dollars": "0.50", "no_ask_dollars": "0.52"}
+        return (parse_rungs([m("KXNBATOTAL", 230.5, "Over 230.5 points")], "nba", "KXNBATOTAL")
+                + parse_rungs([m("KXNBAPTS", 24.5, "Some Player: 25+")], "nba", "KXNBAPTS"))
 
 
 @pytest.fixture(params=["sqlite", "postgres"])
@@ -48,10 +83,13 @@ def store(request, tmp_path):
         if not url:
             pytest.skip("set EVSCAN_TEST_PG to a Postgres URL to run")
         s = Store(url)
-        for t in ("runs", "edges", "fair_snapshots", "push_tokens"):
+        for t in ("runs", "edges", "fair_snapshots", "push_tokens", "scan_requests"):
             s.execute(f"drop table if exists {t} cascade")
         s.commit()
     s.init_schema()
+    if s.is_pg:   # no Vault or GitHub here; the anon test turns the trigger back on
+        s.execute("alter table scan_requests disable trigger scan_requests_dispatch")
+        s.commit()
     yield s
     s.close()
 
@@ -104,6 +142,47 @@ def test_skip_when_no_games_soon(store):
     assert res.status == "skipped" and odds.calls == 0
 
 
+def test_app_request_runs_one_scan_and_records_credits(store):
+    odds = FakeOdds(credits=400)
+    base = PollConfig(sports=SPORTS, horizon=timedelta(days=14))
+    assert run_requests(store, odds, FakeKalshi(), scan_cfg(), base, now=SNAP) == []
+    assert odds.calls == 0                       # nothing asked for, nothing spent
+
+    first = store.add_request(["nba"], props_games=1, props_markets=1)
+    second = store.add_request(["nba", "nhl"], props_games=1, props_markets=2)
+    [res] = run_requests(store, odds, FakeKalshi(), scan_cfg(), base, now=SNAP)
+    assert res.status == "ok"
+    # both requests answered by one scan with the newest settings: 2 sports, then props for
+    # 1 game; only points is listed on Kalshi for it, so 1 market is bought, not 2
+    assert odds.calls == 2 and len(odds.prop_calls) == 1 and odds.prop_calls[0][1][0] == "player_points"
+    for rid in (first, second):
+        r = store.request(rid)
+        assert r["status"] == "done" and r["credits_used"] == 7 and r["credits_left"] == 393
+    assert run_requests(store, odds, FakeKalshi(), scan_cfg(), base, now=SNAP) == []
+
+
+def test_request_skipped_at_credit_reserve(store):
+    odds = FakeOdds(credits=22)
+    rid = store.add_request(["nba", "nfl", "nhl"])
+    [res] = run_requests(store, odds, FakeKalshi(), scan_cfg(),
+                         PollConfig(sports=SPORTS, horizon=timedelta(days=14)), now=SNAP)
+    assert res.status == "skipped" and odds.calls == 0
+    r = store.request(rid)
+    assert r["status"] == "skipped" and "reserve" in r["note"] and r["credits_left"] == 22
+
+
+def test_live_edges_are_kept_per_sport(store):
+    odds = FakeOdds(credits=100_000)
+    base = PollConfig(sports=SPORTS, horizon=timedelta(days=14))
+    poll_once(store, odds, FakeKalshi(), scan_cfg(), base, now=SNAP, force=True)
+    before = {e.sport for e in store.live_edges()}
+    assert len(before) > 1
+    poll_once(store, odds, FakeKalshi(), scan_cfg(),
+              PollConfig(sports=["nhl"], horizon=timedelta(days=14)), now=SNAP, force=True)
+    # an NHL-only scan leaves the other sports' edges live
+    assert {e.sport for e in store.live_edges()} == before
+
+
 def test_budget_interval():
     now = datetime(2026, 12, 1, tzinfo=timezone.utc)
     cfg = PollConfig(reserve_credits=20)
@@ -125,9 +204,17 @@ def test_supabase_anon_role_can_read_but_not_write(store):
               PollConfig(sports=SPORTS, horizon=timedelta(days=14)), now=SNAP)
     store.execute("set role anon")
     try:
+        import psycopg
         assert store.execute("select count(*) from edges").fetchone()[0] > 0
         store.execute("select * from clv_summary").fetchone()
         store.execute("insert into push_tokens (token, created_at) values ('ExponentPushToken[x]', now())")
+        # the app can ask for a scan; with no Vault token the trigger marks it, never fails
+        store.execute("insert into scan_requests (sports, props_games) values ('nba', 2)")
+        row = store.execute("select status, note from scan_requests").fetchone()
+        assert row[0] == "error" and "not set up" in row[1]
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            store.execute("savepoint s; insert into scan_requests (sports, props_games) values ('nba', 50)")
+        store.execute("rollback to savepoint s")
         import psycopg
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             store.execute("delete from edges")

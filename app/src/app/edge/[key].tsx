@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { fetchEdge } from '@/lib/api';
-import { ago, bookName, money, pct, pick, startTime, toAmerican } from '@/lib/format';
+import { ago, fairSource, marketName, money, pct, pick, startTime, toAmerican } from '@/lib/format';
 import { useTheme } from '@/lib/theme';
 import type { EdgeRow } from '@/lib/types';
 
@@ -27,12 +27,12 @@ export default function EdgeScreen() {
   const suspect = edge.consensus_ev !== null && edge.consensus_ev < 0;
 
   const rows: [string, string][] = [
-    ['Book', bookName(edge.book)],
-    ['Odds', toAmerican(edge.decimal_odds)],
+    ['Market', marketName(edge.market)],
+    ['Kalshi odds (after fee)', toAmerican(edge.decimal_odds)],
     ['Fair odds', `${toAmerican(1 / edge.fair_prob)} (${pct(edge.fair_prob)})`],
-    ['Fair line from', edge.fair_source === 'pinnacle' ? 'Pinnacle, vig removed' : `Average of ${edge.fair_source.replace(/\D/g, '')} books`],
+    ['Fair line from', fairSource(edge.fair_source)],
     ['Expected value', `${pct(edge.ev, 2, true)} per $1`],
-    ['EV vs all books', pct(edge.consensus_ev, 2, true)],
+    ...(edge.consensus_ev !== null ? [['EV vs all books', pct(edge.consensus_ev, 2, true)] as [string, string]] : []),
     ['Best EV seen', pct(edge.best_ev, 2, true)],
     ['Suggested stake', `${money(edge.stake)} (quarter Kelly)`],
     ['Starts', startTime(edge.commence_time)],
@@ -66,6 +66,13 @@ export default function EdgeScreen() {
             Odds shown include Kalshi&apos;s taker fee. A resting limit order avoids the fee.
           </Text>
         </View>
+      ) : null}
+
+      {edge.fair_source.endsWith('+model') ? (
+        <Text style={[styles.note, { backgroundColor: t.warnBg, color: t.warn }]}>
+          No book quotes Kalshi&apos;s exact line here, so the fair price is estimated from the
+          nearest book line. Treat it as less certain than an exact match.
+        </Text>
       ) : null}
 
       <View style={[styles.box, { backgroundColor: t.card, borderColor: t.border }]}>

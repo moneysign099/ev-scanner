@@ -7,7 +7,7 @@ export type EdgeRow = {
   home_team: string;
   away_team: string;
   book: string;
-  market: 'h2h' | 'spreads' | 'totals';
+  market: string; // h2h, spreads, totals, or a player prop such as player_points
   outcome: string;
   point: number | null;
   first_seen_at: string;
@@ -40,5 +40,22 @@ export type LastRun = {
   credits_left: number | null;
   events: number | null;
   kalshi_matched: number | null;
+  edges: number | null;
+};
+
+// Rows of `scan_requests`: scans asked for from the app.
+export type ScanStatus = 'pending' | 'running' | 'done' | 'skipped' | 'error';
+
+export type ScanRequestRow = {
+  id: number;
+  requested_at: string;
+  status: ScanStatus;
+  sports: string;
+  props_games: number;
+  props_markets: number;
+  finished_at: string | null;
+  note: string | null;
+  credits_used: number | null;
+  credits_left: number | null;
   edges: number | null;
 };
