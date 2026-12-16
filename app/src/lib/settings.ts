@@ -7,6 +7,7 @@ export type Settings = {
   alertMinEv?: number; // threshold for push alerts
   scanSports: string[]; // what "Scan now" asks for
   propsGames: number; // player props for the next N games (1 credit each)
+  propMinEv: number; // player props need at least this EV to show
 };
 
 const KEY = 'ev-scanner/settings';
@@ -17,6 +18,7 @@ export const DEFAULT_SETTINGS: Settings = {
   alerts: false,
   scanSports: ALL_SPORTS,
   propsGames: 0,
+  propMinEv: 0.05,
 };
 
 export async function loadSettings(): Promise<Settings> {

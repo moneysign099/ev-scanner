@@ -17,7 +17,8 @@ export default function RootLayout() {
       >
         <Stack.Screen name="index" options={{ title: '+EV Bets' }} />
         <Stack.Screen name="edge/[key]" options={{ title: 'Bet details' }} />
-        <Stack.Screen name="settings" options={{ title: 'Alerts & stats' }} />
+        <Stack.Screen name="settings" options={{ title: 'Settings' }} />
+        <Stack.Screen name="bets" options={{ title: 'My bets' }} />
       </Stack>
     </>
   );

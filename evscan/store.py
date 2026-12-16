@@ -92,6 +92,35 @@ create table if not exists scan_requests (
     edges integer
 );
 
+-- Bets Andrew actually placed, logged from the app, settled from Kalshi.
+create table if not exists bets (
+    id {serial} primary key,
+    created_at {ts} not null default {now},
+    edge_key text,
+    event_id text,
+    sport text not null,
+    commence_time {ts} not null,
+    home_team text not null,
+    away_team text not null,
+    market text not null,
+    outcome text not null,
+    point {real},
+    kalshi_ticker text not null,
+    kalshi_side text not null,          -- yes or no
+    price {real} not null,              -- dollars paid per contract, before fee
+    contracts integer not null,
+    fee {real} not null default 0,      -- taker fee paid, dollars
+    fair_prob {real} not null,          -- fair chance it wins, when logged
+    ev {real} not null,                 -- EV per dollar at the price paid
+    fair_source text,
+    closing_fair_prob {real},
+    clv {real},                         -- EV of the price paid at the closing fair line
+    result text not null default 'pending',   -- pending, won, lost, void
+    pnl {real},
+    settled_at {ts}
+);
+create index if not exists bets_result on bets (result);
+
 create table if not exists push_tokens (
     token text primary key,
     created_at {ts} not null,
@@ -123,6 +152,7 @@ alter table edges enable row level security;
 alter table fair_snapshots enable row level security;
 alter table push_tokens enable row level security;
 alter table scan_requests enable row level security;
+alter table bets enable row level security;
 
 -- On a new scan request, call GitHub's workflow_dispatch for poll.yml. The
 -- token lives in Supabase Vault under the name github_dispatch_token. Errors
@@ -183,6 +213,10 @@ do $$ begin
     create policy anon_request on scan_requests for insert to anon with check (
         status = 'pending' and props_games between 0 and 5 and props_markets between 1 and 3
         and sports ~ '^[a-z]+(,[a-z]+)*$');
+    -- the bet log belongs to the app's one user, who logs, edits and deletes bets
+    drop policy if exists anon_all on bets;
+    create policy anon_all on bets for all to anon using (true) with check (true);
+    grant select, insert, update, delete on bets to anon;
     grant select on live_edges, clv_summary, last_run to anon;
     grant select on runs, edges to anon;
     grant select, insert on scan_requests to anon;
@@ -324,6 +358,42 @@ class Store:
         row = self.execute("""select status, note, credits_used, credits_left, edges
                               from scan_requests where id = ?""", (rid,)).fetchone()
         return dict(zip(("status", "note", "credits_used", "credits_left", "edges"), row)) if row else None
+
+    # -- bets -------------------------------------------------------------
+    def add_bet(self, **cols) -> int:
+        keys = list(cols)
+        cur = self.execute(f"insert into bets ({', '.join(keys)}) values ({', '.join('?' * len(keys))})"
+                           + (" returning id" if self.is_pg else ""), list(cols.values()))
+        bid = cur.fetchone()[0] if self.is_pg else cur.lastrowid
+        self.commit()
+        return bid
+
+    def open_bets(self, now: datetime) -> list[dict]:
+        """Pending bets whose game has started (they may have settled on Kalshi)."""
+        cols = ("id", "kalshi_ticker", "kalshi_side", "price", "contracts", "fee", "event_id",
+                "market", "outcome", "point", "commence_time", "closing_fair_prob")
+        rows = self.execute(f"select {', '.join(cols)} from bets where result = 'pending' "
+                            "and commence_time <= ?", (now,)).fetchall()
+        return [dict(zip(cols, r)) for r in rows]
+
+    def closing_fair(self, event_id, market, point, outcome, commence) -> float | None:
+        row = self.execute("""select fair_prob from fair_snapshots
+                              where event_id = ? and market = ? and point_key = ? and outcome = ?
+                                and captured_at <= ?
+                              order by captured_at desc limit 1""",
+                           (event_id, market, "" if point is None or market == "h2h" else f"{point:g}",
+                            outcome, self._t(commence))).fetchone()
+        return row[0] if row else None
+
+    def update_bet(self, bet_id: int, **cols):
+        sets = ", ".join(f"{k} = ?" for k in cols)
+        self.execute(f"update bets set {sets} where id = ?", (*cols.values(), bet_id))
+        self.commit()
+
+    def bet(self, bet_id: int) -> dict | None:
+        cur = self.execute("select * from bets where id = ?", (bet_id,))
+        row = cur.fetchone()
+        return dict(zip([d[0] for d in cur.description], row)) if row else None
 
     # -- edges ------------------------------------------------------------
     def upsert_edges(self, run_id: int, edges: list[Edge], seen_at: datetime):

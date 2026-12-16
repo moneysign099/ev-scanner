@@ -2,7 +2,7 @@ import 'react-native-url-polyfill/auto';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 import demo from './demoEdges.json';
-import type { ClvSummary, EdgeRow, LastRun, ScanRequestRow } from './types';
+import type { BetResult, BetRow, ClvSummary, EdgeRow, LastRun, ScanRequestRow } from './types';
 
 const url = process.env.EXPO_PUBLIC_SUPABASE_URL;
 const anonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
@@ -146,4 +146,77 @@ export async function fetchScanState(): Promise<{ latest: ScanRequestRow | null;
     creditsLeft = fromRun.credits_left;
   }
   return { latest: req.data as ScanRequestRow | null, creditsLeft };
+}
+
+// ---- bet log -------------------------------------------------------------
+// Results settle automatically from Kalshi on the backend (every 4 hours).
+
+let demoBets: BetRow[] = [];
+
+export type NewBet = Omit<BetRow, 'id' | 'created_at' | 'closing_fair_prob' | 'clv' | 'result' | 'pnl' | 'settled_at'>;
+
+export async function logBet(bet: NewBet): Promise<BetRow> {
+  if (!supabase) {
+    const row: BetRow = {
+      ...bet,
+      id: demoBets.length + 1,
+      created_at: new Date().toISOString(),
+      closing_fair_prob: null,
+      clv: null,
+      result: 'pending',
+      pnl: null,
+      settled_at: null,
+    };
+    demoBets = [row, ...demoBets];
+    return row;
+  }
+  const { data, error } = await supabase.from('bets').insert(bet).select('*').single();
+  if (error) throw new Error(error.message);
+  return data as BetRow;
+}
+
+export async function fetchBets(): Promise<BetRow[]> {
+  if (!supabase) return demoBets;
+  const { data, error } = await supabase
+    .from('bets')
+    .select('*')
+    .order('commence_time', { ascending: false })
+    .limit(500);
+  if (error) throw new Error(error.message);
+  return (data ?? []) as BetRow[];
+}
+
+export async function fetchBetsForEdge(edgeKey: string): Promise<BetRow[]> {
+  if (!supabase) return demoBets.filter((b) => b.edge_key === edgeKey);
+  const { data, error } = await supabase.from('bets').select('*').eq('edge_key', edgeKey);
+  if (error) throw new Error(error.message);
+  return (data ?? []) as BetRow[];
+}
+
+// Set a result by hand (normally Kalshi settles it automatically).
+export async function setBetResult(bet: BetRow, result: BetResult): Promise<void> {
+  const pnl =
+    result === 'pending'
+      ? null
+      : result === 'void'
+        ? 0
+        : Math.round(
+            (result === 'won' ? bet.contracts * (1 - bet.price) - bet.fee : -(bet.contracts * bet.price) - bet.fee) * 100,
+          ) / 100;
+  const patch = { result, pnl, settled_at: result === 'pending' ? null : new Date().toISOString() };
+  if (!supabase) {
+    demoBets = demoBets.map((b) => (b.id === bet.id ? { ...b, ...patch } : b));
+    return;
+  }
+  const { error } = await supabase.from('bets').update(patch).eq('id', bet.id);
+  if (error) throw new Error(error.message);
+}
+
+export async function deleteBet(id: number): Promise<void> {
+  if (!supabase) {
+    demoBets = demoBets.filter((b) => b.id !== id);
+    return;
+  }
+  const { error } = await supabase.from('bets').delete().eq('id', id);
+  if (error) throw new Error(error.message);
 }

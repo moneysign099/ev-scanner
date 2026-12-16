@@ -83,7 +83,7 @@ def store(request, tmp_path):
         if not url:
             pytest.skip("set EVSCAN_TEST_PG to a Postgres URL to run")
         s = Store(url)
-        for t in ("runs", "edges", "fair_snapshots", "push_tokens", "scan_requests"):
+        for t in ("runs", "edges", "fair_snapshots", "push_tokens", "scan_requests", "bets"):
             s.execute(f"drop table if exists {t} cascade")
         s.commit()
     s.init_schema()
@@ -253,3 +253,40 @@ def test_alerts_respect_min_ev_and_drop_dead_tokens():
     assert {m["to"] for m in s.sent} == {"tok-low"}
     assert len(s.sent) == len(edges) and sent == len(edges) - 1 and dead == ["tok-low"]
     assert s.sent[0]["title"].startswith("+")
+
+
+class FakeMarkets:
+    def __init__(self, results):
+        self.results = results
+
+    def get_market(self, ticker):
+        return self.results.get(ticker, {"status": "active", "result": ""})
+
+
+def test_bets_settle_from_kalshi_with_fee_and_clv(store):
+    from evscan.bets import bet_pnl, settle_bets
+    odds = FakeOdds(100_000)
+    res = poll_once(store, odds, FakeKalshi(), scan_cfg(),
+                    PollConfig(sports=SPORTS, horizon=timedelta(days=14)), now=SNAP, force=True)
+    e = next(x for x in res.edges if x.quote.book == "kalshi")
+    q = e.quote
+    common = dict(sport=q.sport, commence_time=q.commence_time, home_team=q.home_team,
+                  away_team=q.away_team, market=q.market, outcome=q.outcome, point=q.point,
+                  event_id=q.event_id, fair_prob=e.fair_prob, ev=e.ev, fair_source=e.fair_source)
+    won = store.add_bet(kalshi_ticker=q.kalshi_ticker, kalshi_side=q.kalshi_side, price=0.40,
+                        contracts=10, fee=0.17, **common)
+    lost = store.add_bet(kalshi_ticker="OTHER", kalshi_side="yes", price=0.40, contracts=10,
+                         fee=0.17, **common)
+    later = store.add_bet(kalshi_ticker="LATER", kalshi_side="yes", price=0.40, contracts=10,
+                          fee=0.17, **{**common, "commence_time": q.commence_time + timedelta(days=30)})
+    after = q.commence_time + timedelta(hours=3)
+    kal = FakeMarkets({q.kalshi_ticker: {"status": "finalized", "result": q.kalshi_side},
+                       "OTHER": {"status": "finalized", "result": "no"}})
+    assert settle_bets(store, kal, now=after) == 2
+    b = store.bet(won)
+    assert b["result"] == "won" and b["pnl"] == pytest.approx(10 * 0.6 - 0.17)
+    # one snapshot before start, so the closing fair line is the fair line at the scan
+    assert b["closing_fair_prob"] == pytest.approx(e.fair_prob)
+    assert store.bet(lost)["result"] == "lost" and store.bet(lost)["pnl"] == pytest.approx(-4.17)
+    assert store.bet(later)["result"] == "pending"
+    assert bet_pnl("no", "void", 0.5, 10, 0.2) == 0

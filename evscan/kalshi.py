@@ -128,6 +128,9 @@ class KalshiClient:
             if not cursor or not data.get("markets"):
                 return out
 
+    def get_market(self, ticker: str) -> dict:
+        return self._get(f"/markets/{ticker}", {}).get("market", {})
+
     def get_games(self, sport: str) -> list[KalshiGame]:
         series = GAME_SERIES.get(sport, sport)
         markets = self.get_markets(series)

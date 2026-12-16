@@ -2,6 +2,7 @@ import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { LogBet } from '@/components/LogBet';
 import { fetchEdge } from '@/lib/api';
 import { ago, fairSource, kalshiQuestion, marketName, money, pct, pick, startTime, toAmerican } from '@/lib/format';
 import { useTheme } from '@/lib/theme';
@@ -84,6 +85,8 @@ export default function EdgeScreen() {
           </Text>
         </View>
       ) : null}
+
+      <LogBet edge={edge} />
 
       {edge.fair_source.endsWith('+model') ? (
         <Text style={[styles.note, { backgroundColor: t.warnBg, color: t.warn }]}>
