@@ -94,6 +94,15 @@ public anon key can only read bets and register push tokens.
 New edges at or above each phone's chosen EV are pushed through Expo's push
 service; tokens Expo reports as unregistered are removed.
 
+### Bet tracking
+
+Tap **Log this bet** on a bet after placing it on Kalshi; the app stores the
+price and contracts in the `bets` table. `.github/workflows/settle.yml` runs
+`evscan settle` every 4 hours: it reads each started bet's Kalshi market
+(free, no Odds API credits), records won/lost/void and profit after the taker
+fee, and its closing-line value against the last fair line captured before
+the game. **My bets** shows profit, ROI, record and CLV by bet type and sport.
+
 ### Scanning on request (Scan now in the app)
 
 Nothing scans on a schedule, so no credits are spent until you ask. The flow:

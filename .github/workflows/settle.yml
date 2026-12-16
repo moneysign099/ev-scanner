@@ -1,0 +1,31 @@
+name: settle
+
+# Settles the bets you logged in the app from Kalshi's public results, and
+# records closing-line value. Uses no Odds API credits (Kalshi data is free)
+# and about 1 Actions minute a run.
+on:
+  schedule:
+    - cron: "17 */4 * * *"
+  workflow_dispatch: {}
+
+concurrency:
+  group: settle
+  cancel-in-progress: false
+
+jobs:
+  settle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[postgres]"
+      - name: Settle bets
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          if [ -z "$DATABASE_URL" ]; then echo "Set DATABASE_URL first."; exit 0; fi
+          python -m evscan settle

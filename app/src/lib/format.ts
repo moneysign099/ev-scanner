@@ -103,3 +103,23 @@ export function kalshiQuestion(e: EdgeRow): string {
   const m = e.outcome.match(/^(.*) under (\d+) (.*)$/);
   return `${m ? `${m[1]} ${m[2]}+ ${m[3]}` : e.outcome}?`;
 }
+
+// Kalshi taker fee for an order, rounded up to the cent.
+export function kalshiFee(price: number, contracts: number): number {
+  const raw = 0.07 * contracts * price * (1 - price);
+  return Math.ceil(Number((raw * 100).toFixed(6))) / 100;
+}
+
+// EV per dollar of buying at price (fee included) when the fair chance is p.
+export function evAtPrice(p: number, price: number, contracts: number): number {
+  const cost = price + kalshiFee(price, contracts) / Math.max(contracts, 1);
+  return p / cost - 1;
+}
+
+export function signedMoney(x: number): string {
+  return `${x < 0 ? '-' : '+'}$${Math.abs(x).toFixed(2)}`;
+}
+
+export function betType(market: string): string {
+  return isProp(market) ? 'Player props' : marketName(market) + 's';
+}
