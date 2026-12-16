@@ -1,0 +1,277 @@
+"""Storage for runs, edges and fair-line snapshots.
+
+DATABASE_URL picks the backend: a postgres:// URL (Supabase or any Postgres)
+or a file path / sqlite:///path for SQLite. The SQL below sticks to what both
+understand; placeholders are written as ? and converted for Postgres.
+"""
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .models import Edge
+from .scan import FairLine, group_key
+
+SCHEMA = """
+create table if not exists runs (
+    id {serial} primary key,
+    started_at {ts} not null,
+    finished_at {ts},
+    sports text not null,
+    status text not null,            -- ok, skipped, error
+    note text,
+    credits_used integer,
+    credits_left integer,
+    events integer,
+    kalshi_matched integer,
+    edges integer
+);
+
+create table if not exists edges (
+    edge_key text primary key,       -- event|book|market|outcome|point
+    event_id text not null,
+    sport text not null,
+    commence_time {ts} not null,
+    home_team text not null,
+    away_team text not null,
+    book text not null,
+    market text not null,
+    outcome text not null,
+    point {real},
+    point_key {real},
+    first_seen_at {ts} not null,
+    last_seen_at {ts} not null,
+    last_run_id integer not null,
+    decimal_odds {real} not null,
+    fair_prob {real} not null,
+    fair_source text not null,
+    ev {real} not null,
+    best_ev {real} not null,
+    consensus_ev {real},
+    kelly {real} not null,
+    stake {real} not null,
+    kalshi_ticker text,
+    kalshi_side text,
+    kalshi_price {real},
+    kalshi_size {real},
+    closing_fair_prob {real},
+    closing_captured_at {ts},
+    clv {real}                       -- EV of the price at the closing fair line
+);
+create index if not exists edges_last_run on edges (last_run_id);
+create index if not exists edges_commence on edges (commence_time);
+
+create table if not exists fair_snapshots (
+    event_id text not null,
+    market text not null,
+    point_key text not null,         -- '' for moneyline
+    outcome text not null,
+    captured_at {ts} not null,
+    commence_time {ts} not null,
+    fair_prob {real} not null,
+    source text not null,
+    primary key (event_id, market, point_key, outcome, captured_at)
+);
+
+create table if not exists push_tokens (
+    token text primary key,
+    created_at {ts} not null,
+    min_ev {real} not null default 0.03
+);
+"""
+
+PG_TYPES = {"serial": "bigint generated always as identity", "ts": "timestamptz",
+            "real": "double precision"}
+SQLITE_TYPES = {"serial": "integer", "ts": "text", "real": "real"}
+
+
+def edge_key(e: Edge) -> str:
+    q = e.quote
+    return "|".join([q.event_id, q.book, q.market, q.outcome, "" if q.point is None else f"{q.point:g}"])
+
+
+def _pk(point_key) -> str:
+    return "" if point_key is None else f"{point_key:g}"
+
+
+@dataclass
+class LiveEdge:
+    edge_key: str
+    sport: str
+    commence_time: datetime
+    home_team: str
+    away_team: str
+    book: str
+    market: str
+    outcome: str
+    point: float | None
+    decimal_odds: float
+    fair_prob: float
+    ev: float
+    stake: float
+    first_seen_at: datetime
+    kalshi_ticker: str | None
+
+
+class Store:
+    def __init__(self, url: str):
+        self.is_pg = url.startswith(("postgres://", "postgresql://"))
+        if self.is_pg:
+            import psycopg  # only needed for Postgres
+            self.conn = psycopg.connect(url, autocommit=False)
+        else:
+            path = url.removeprefix("sqlite:///")
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            self.conn = sqlite3.connect(path)
+
+    # -- plumbing ---------------------------------------------------------
+    def _sql(self, sql: str) -> str:
+        return sql.replace("?", "%s") if self.is_pg else sql
+
+    def _v(self, value):
+        """SQLite stores times as ISO text; Postgres takes datetimes."""
+        if isinstance(value, datetime) and not self.is_pg:
+            return value.astimezone(timezone.utc).isoformat()
+        return value
+
+    def _t(self, value) -> datetime | None:
+        if value is None or isinstance(value, datetime):
+            return value
+        return datetime.fromisoformat(value)
+
+    def execute(self, sql: str, params=()):
+        cur = self.conn.cursor()
+        cur.execute(self._sql(sql), [self._v(p) for p in params])
+        return cur
+
+    def commit(self):
+        self.conn.commit()
+
+    def close(self):
+        self.conn.close()
+
+    def init_schema(self):
+        ddl = SCHEMA.format(**(PG_TYPES if self.is_pg else SQLITE_TYPES))
+        if self.is_pg:
+            self.conn.execute(ddl)
+        else:
+            self.conn.executescript(ddl)
+        self.commit()
+
+    # -- runs -------------------------------------------------------------
+    def start_run(self, started_at: datetime, sports: list[str]) -> int:
+        cur = self.execute("insert into runs (started_at, sports, status) values (?, ?, 'running')"
+                           + (" returning id" if self.is_pg else ""), (started_at, ",".join(sports)))
+        run_id = cur.fetchone()[0] if self.is_pg else cur.lastrowid
+        self.commit()
+        return run_id
+
+    def finish_run(self, run_id: int, status: str, finished_at: datetime, note: str | None = None,
+                   credits_used=None, credits_left=None, events=None, kalshi_matched=None,
+                   edges=None):
+        self.execute("""update runs set status = ?, finished_at = ?, note = ?, credits_used = ?,
+                        credits_left = ?, events = ?, kalshi_matched = ?, edges = ? where id = ?""",
+                     (status, finished_at, note, credits_used, credits_left, events,
+                      kalshi_matched, edges, run_id))
+        self.commit()
+
+    def last_fetch(self) -> tuple[datetime, int | None] | None:
+        """Time and credits_left of the last run that spent Odds API credits."""
+        row = self.execute("""select started_at, credits_left from runs
+                              where status = 'ok' order by id desc limit 1""").fetchone()
+        return (self._t(row[0]), row[1]) if row else None
+
+    def latest_ok_run(self) -> int | None:
+        row = self.execute("select max(id) from runs where status = 'ok'").fetchone()
+        return row[0] if row else None
+
+    # -- edges ------------------------------------------------------------
+    def upsert_edges(self, run_id: int, edges: list[Edge], seen_at: datetime):
+        for e in edges:
+            q = e.quote
+            self.execute("""
+                insert into edges (edge_key, event_id, sport, commence_time, home_team, away_team,
+                    book, market, outcome, point, point_key, first_seen_at, last_seen_at,
+                    last_run_id, decimal_odds, fair_prob, fair_source, ev, best_ev, consensus_ev,
+                    kelly, stake, kalshi_ticker, kalshi_side, kalshi_price, kalshi_size)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                on conflict (edge_key) do update set
+                    last_seen_at = excluded.last_seen_at, last_run_id = excluded.last_run_id,
+                    decimal_odds = excluded.decimal_odds, fair_prob = excluded.fair_prob,
+                    fair_source = excluded.fair_source, ev = excluded.ev,
+                    best_ev = case when excluded.ev > edges.best_ev then excluded.ev
+                                   else edges.best_ev end,
+                    consensus_ev = excluded.consensus_ev, kelly = excluded.kelly,
+                    stake = excluded.stake, kalshi_ticker = excluded.kalshi_ticker,
+                    kalshi_side = excluded.kalshi_side, kalshi_price = excluded.kalshi_price,
+                    kalshi_size = excluded.kalshi_size
+            """, (edge_key(e), q.event_id, q.sport, q.commence_time, q.home_team, q.away_team,
+                  q.book, q.market, q.outcome, q.point, group_key(q)[1], seen_at, seen_at, run_id,
+                  q.decimal, e.fair_prob, e.fair_source, e.ev, e.ev, e.consensus_ev, e.kelly,
+                  e.stake, q.kalshi_ticker, q.kalshi_side, q.kalshi_price, q.kalshi_size))
+        self.commit()
+
+    def live_edges(self) -> list[LiveEdge]:
+        run = self.latest_ok_run()
+        if run is None:
+            return []
+        rows = self.execute("""select edge_key, sport, commence_time, home_team, away_team, book,
+                                      market, outcome, point, decimal_odds, fair_prob, ev, stake,
+                                      first_seen_at, kalshi_ticker
+                               from edges where last_run_id = ? order by ev desc""", (run,))
+        out = []
+        for r in rows.fetchall():
+            r = list(r)
+            r[2], r[13] = self._t(r[2]), self._t(r[13])
+            out.append(LiveEdge(*r))
+        return out
+
+    # -- closing lines ----------------------------------------------------
+    def save_fair_lines(self, lines: list[FairLine], events_by_id: dict, captured_at: datetime,
+                        only_events: set[str] | None = None):
+        """Snapshot fair lines; restricted to events that have had an edge, to stay small."""
+        for fl in lines:
+            if only_events is not None and fl.event_id not in only_events:
+                continue
+            self.execute("""insert into fair_snapshots (event_id, market, point_key, outcome,
+                                captured_at, commence_time, fair_prob, source)
+                            values (?, ?, ?, ?, ?, ?, ?, ?) on conflict do nothing""",
+                         (fl.event_id, fl.market, _pk(fl.point_key), fl.outcome, captured_at,
+                          events_by_id[fl.event_id].commence_time, fl.fair_prob, fl.source))
+        self.commit()
+
+    def edge_event_ids(self, since: datetime) -> set[str]:
+        rows = self.execute("select distinct event_id from edges where commence_time > ?", (since,))
+        return {r[0] for r in rows.fetchall()}
+
+    def settle_closing_lines(self, now: datetime) -> int:
+        """For edges whose game has started, record the last fair line taken
+        before start and the CLV of the price that was flagged."""
+        rows = self.execute("""select edge_key, event_id, market, point_key, outcome, commence_time,
+                                      decimal_odds
+                               from edges where closing_fair_prob is null and commence_time <= ?""",
+                            (now,)).fetchall()
+        done = 0
+        for key, event_id, market, point_key, outcome, commence, decimal_odds in rows:
+            snap = self.execute("""select fair_prob, captured_at from fair_snapshots
+                                   where event_id = ? and market = ? and point_key = ? and outcome = ?
+                                     and captured_at <= ?
+                                   order by captured_at desc limit 1""",
+                                (event_id, market, _pk(point_key), outcome, self._t(commence))).fetchone()
+            if not snap:
+                continue
+            fair, captured = snap
+            self.execute("""update edges set closing_fair_prob = ?, closing_captured_at = ?, clv = ?
+                            where edge_key = ?""",
+                         (fair, self._t(captured), fair * decimal_odds - 1, key))
+            done += 1
+        self.commit()
+        return done
+
+    def clv_summary(self) -> dict:
+        row = self.execute("""select count(*), avg(clv), sum(case when clv > 0 then 1 else 0 end)
+                              from edges where clv is not null""").fetchone()
+        n, avg, pos = row
+        return {"settled": n or 0, "avg_clv": avg, "beat_close": pos or 0}

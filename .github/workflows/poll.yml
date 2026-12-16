@@ -1,0 +1,35 @@
+name: poll
+
+# Runs a budget-aware scan every 30 minutes (about 1,440 Actions minutes a month,
+# inside the 2,000 free minutes for private repos). Most runs are skipped by the
+# budget check without spending Odds API credits; see `evscan poll --help`.
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch: {}
+
+concurrency:
+  group: poll
+  cancel-in-progress: false
+
+jobs:
+  poll:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[postgres]"
+      - name: Poll
+        env:
+          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          if [ -z "$DATABASE_URL" ] || [ -z "$ODDS_API_KEY" ]; then
+            echo "Set the ODDS_API_KEY and DATABASE_URL repository secrets to enable polling."
+            exit 0
+          fi
+          python -m evscan poll

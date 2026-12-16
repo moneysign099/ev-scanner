@@ -174,6 +174,61 @@ def cmd_scan(args) -> int:
     return 0
 
 
+def open_store(args):
+    from .store import Store
+    url = args.db or os.environ.get("DATABASE_URL") or "evscan.db"
+    store = Store(url)
+    store.init_schema()
+    return store
+
+
+def cmd_poll(args) -> int:
+    import time
+    from .poller import PollConfig, poll_once
+    load_dotenv()
+    store = open_store(args)
+    odds = OddsApiClient(os.environ.get("ODDS_API_KEY", ""))
+    kalshi = None if args.no_kalshi else KalshiClient()
+    scan_cfg = ScanConfig(min_edge=args.min_edge / 100, bankroll=args.bankroll)
+    cfg = PollConfig(sports=[s.strip() for s in args.sports.split(",") if s.strip()],
+                     horizon=timedelta(hours=args.horizon),
+                     min_interval=timedelta(minutes=args.min_interval),
+                     reserve_credits=args.reserve)
+    while True:
+        try:
+            res = poll_once(store, odds, kalshi, scan_cfg, cfg)
+            print(f"{datetime.now(ZoneInfo(args.tz)):%a %H:%M} {res.status}: {res.note}")
+            for e in res.new_edges:
+                game, pick = describe(e)
+                print(f"  NEW {e.ev * 100:.1f}%  {e.quote.book}  {game}  {pick}  "
+                      f"{fmt_american(e.quote.decimal)}  stake ${e.stake:,.2f}")
+        except Exception as exc:
+            if not args.loop:
+                raise
+            print(f"poll failed: {exc}", file=sys.stderr)
+        if not args.loop:
+            return 0
+        time.sleep(args.every * 60)
+
+
+def cmd_report(args) -> int:
+    store = open_store(args)
+    tz = ZoneInfo(args.tz)
+    live = store.live_edges()
+    if not live:
+        print("No live edges in the latest run.")
+    for e in live:
+        pick = e.outcome if e.point is None else f"{e.outcome} {e.point:+g}" if e.market == "spreads" else f"{e.outcome} {e.point:g}"
+        print(f"{e.ev * 100:5.1f}%  {e.book:12} {e.commence_time.astimezone(tz):%a %-I:%M%p}  "
+              f"{e.away_team} @ {e.home_team}  {pick}  {fmt_american(e.decimal_odds)}  "
+              f"${e.stake:,.2f}")
+    s = store.clv_summary()
+    if s["settled"]:
+        print(f"\nCLV: {s['settled']} edges settled, average {s['avg_clv'] * 100:+.2f}%, "
+              f"{s['beat_close']} beat the closing line")
+    return 0
+
+
 def cmd_kalshi_series(args) -> int:
     for s in KalshiClient().list_sports_series():
         print(f"{s.get('ticker', ''):24} {s.get('title', '')}")
@@ -213,11 +268,30 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--replay", metavar="DIR", help="scan saved responses instead of calling APIs")
     s.set_defaults(func=cmd_scan)
 
+    po = sub.add_parser("poll", parents=[common], help="one budget-aware scan into the database")
+    po.add_argument("--db", help="database URL or SQLite path (default $DATABASE_URL or evscan.db)")
+    po.add_argument("--sports", default="nba,nfl,nhl")
+    po.add_argument("--min-edge", type=float, default=2.0)
+    po.add_argument("--bankroll", type=float, default=1000.0)
+    po.add_argument("--horizon", type=float, default=36, help="hours ahead to look for games")
+    po.add_argument("--min-interval", type=float, default=5, help="minutes between paid scans")
+    po.add_argument("--reserve", type=int, default=20, help="credits never to spend")
+    po.add_argument("--no-kalshi", action="store_true")
+    po.add_argument("--loop", action="store_true", help="keep polling")
+    po.add_argument("--every", type=float, default=5, help="minutes between cycles with --loop")
+    po.add_argument("--tz", default="America/Los_Angeles")
+    po.set_defaults(func=cmd_poll)
+
+    r = sub.add_parser("report", parents=[common], help="show live edges and CLV from the database")
+    r.add_argument("--db")
+    r.add_argument("--tz", default="America/Los_Angeles")
+    r.set_defaults(func=cmd_report)
+
     k = sub.add_parser("kalshi-series", parents=[common], help="list Kalshi sports series tickers")
     k.set_defaults(func=cmd_kalshi_series)
 
     argv = sys.argv[1:] if argv is None else argv
-    if not argv or argv[0] not in ("scan", "kalshi-series", "-h", "--help"):
+    if not argv or argv[0] not in ("scan", "poll", "report", "kalshi-series", "-h", "--help"):
         argv = ["scan", *argv]
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING,

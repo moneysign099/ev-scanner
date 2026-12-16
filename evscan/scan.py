@@ -104,7 +104,20 @@ def is_target(book: str, cfg: ScanConfig) -> bool:
     return cfg.target_books is None or book in cfg.target_books
 
 
-def find_edges(events: list[Event], cfg: ScanConfig, now: datetime | None = None) -> list[Edge]:
+@dataclass(frozen=True)
+class FairLine:
+    event_id: str
+    market: str
+    point_key: float | None   # home spread line or total; None for moneyline
+    outcome: str
+    fair_prob: float
+    source: str
+
+
+def find_edges(events: list[Event], cfg: ScanConfig, now: datetime | None = None,
+               fair_out: list[FairLine] | None = None) -> list[Edge]:
+    """Return +EV quotes, best first. If fair_out is given, every fair line
+    computed is appended to it (used to record closing lines)."""
     now = now or datetime.now(timezone.utc)
     edges = []
     for ev in events:
@@ -114,13 +127,16 @@ def find_edges(events: list[Event], cfg: ScanConfig, now: datetime | None = None
         for q in ev.quotes:
             if q.market in cfg.markets:
                 groups[group_key(q)].append(q)
-        for qs in groups.values():
+        for gkey, qs in groups.items():
             fair = fair_line(qs, cfg)
             if not fair:
                 continue
             probs, source, sharp_updated = fair
             if sharp_updated and now - sharp_updated > cfg.max_quote_age:
                 continue
+            if fair_out is not None:
+                fair_out.extend(FairLine(ev.event_id, gkey[0], gkey[1], o, p, source)
+                                for o, p in probs.items())
             by_book: dict[str, list[Quote]] = defaultdict(list)
             for q in qs:
                 by_book[q.book].append(q)
