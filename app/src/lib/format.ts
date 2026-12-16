@@ -94,7 +94,7 @@ export function kalshiQuestion(e: EdgeRow): string {
   if (e.market === 'h2h') return `${no ? other(e.outcome) : e.outcome} win?`;
   if (e.market === 'spreads' && e.point !== null) {
     const team = e.outcome.replace(/\s[+-][\d.]+$/, '');
-    return `${no ? other(team) : team} win by more than ${e.point}?`;
+    return `${no ? other(team) : team} win by more than ${Math.abs(e.point)}?`;
   }
   if (e.market === 'totals' && e.point !== null) {
     return `Over ${e.point} total ${e.sport === 'nhl' ? 'goals' : 'points'}?`;
