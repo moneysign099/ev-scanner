@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { marketName, money, pct, pick, startTime, toAmerican } from '@/lib/format';
+import { kalshiQuestion, marketName, money, pct, pick, startTime, toAmerican } from '@/lib/format';
 import { useTheme } from '@/lib/theme';
 import type { EdgeRow } from '@/lib/types';
 
@@ -22,7 +22,7 @@ export function EdgeCard({ edge }: { edge: EdgeRow }) {
             <Text style={[styles.ev, { color: t.good }]}>{pct(edge.ev, 1, true)}</Text>
           </View>
           <View style={styles.main}>
-            <Text style={[styles.pick, { color: t.text }]} numberOfLines={1}>
+            <Text style={[styles.pick, { color: t.text }]} numberOfLines={2}>
               {pick(edge)}
             </Text>
             <Text style={[styles.sub, { color: t.muted }]} numberOfLines={1}>
@@ -42,9 +42,12 @@ export function EdgeCard({ edge }: { edge: EdgeRow }) {
           <Text style={[styles.meta, { color: t.text }]}>Stake {money(edge.stake)}</Text>
         </View>
         {edge.kalshi_ticker && edge.kalshi_price !== null ? (
-          <Text style={[styles.kalshi, { color: t.muted }]} numberOfLines={1}>
-            Buy {edge.kalshi_side?.toUpperCase()} {edge.kalshi_ticker} at {Math.round(edge.kalshi_price * 100)}¢
-            {edge.kalshi_size !== null ? ` · ${edge.kalshi_size} available` : ''}
+          <Text style={[styles.kalshi, { color: t.muted }]} numberOfLines={2}>
+            <Text style={{ color: edge.kalshi_side === 'no' ? t.no : t.yes, fontWeight: '800' }}>
+              BUY {edge.kalshi_side?.toUpperCase()} {Math.round(edge.kalshi_price * 100)}¢
+            </Text>
+            {'  '}
+            {kalshiQuestion(edge)}
           </Text>
         ) : null}
     </Pressable>
@@ -67,5 +70,5 @@ const styles = StyleSheet.create({
     paddingTop: 8,
   },
   meta: { fontSize: 13 },
-  kalshi: { fontSize: 12 },
+  kalshi: { fontSize: 14 },
 });
