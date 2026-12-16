@@ -12,6 +12,10 @@ const light = {
   warnBg: '#fff3d6',
   accent: '#2457c5',
   chip: '#e8ebef',
+  yes: '#1f7a4d',
+  yesBg: '#e3f3ea',
+  no: '#b3261e',
+  noBg: '#fde7e4',
 };
 
 const dark: typeof light = {
@@ -26,6 +30,10 @@ const dark: typeof light = {
   warnBg: '#3a2c10',
   accent: '#7aa2ff',
   chip: '#232931',
+  yes: '#4cc38a',
+  yesBg: '#173527',
+  no: '#ff8a80',
+  noBg: '#3d1a18',
 };
 
 export type Theme = typeof light;
