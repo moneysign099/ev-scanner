@@ -8,7 +8,9 @@ from evscan.cli import DATA, load_saved, main
 from evscan.kalshi import KalshiGame, KalshiMarket, group_games, parse_market
 from evscan.match import attach_kalshi, label_score, match_games
 from evscan.models import Event, Quote
-from evscan.scan import ScanConfig, find_edges, group_key
+from evscan.scan import US_BOOKS, ScanConfig, find_edges, group_key
+
+US_TARGETS = set(US_BOOKS) | {"kalshi"}
 
 LIVE = Path(__file__).parent / "fixtures" / "live_20261216"
 NOW = datetime(2026, 12, 16, 20, 0, tzinfo=timezone.utc)
@@ -64,7 +66,9 @@ def test_group_key_pairs_spread_sides():
 def test_demo_scan_finds_planted_edges():
     events, games = load_saved(DATA, ["nba"], prefix="demo_")
     assert attach_kalshi(events, games) == 2
-    edges = find_edges(events, ScanConfig(), now=NOW)
+    # Kalshi is the only place bets are placed by default
+    assert {e.quote.book for e in find_edges(events, ScanConfig(), now=NOW)} == {"kalshi"}
+    edges = find_edges(events, ScanConfig(target_books=US_TARGETS), now=NOW)
     picks = {(e.quote.book, e.quote.outcome, e.quote.market) for e in edges}
     assert ("kalshi", "Los Angeles Clippers", "h2h") in picks
     assert ("fanduel", "Los Angeles Lakers", "h2h") in picks
@@ -73,7 +77,7 @@ def test_demo_scan_finds_planted_edges():
     kalshi = [e for e in edges if e.quote.book == "kalshi"]
     assert len({e.quote.outcome for e in kalshi}) == len(kalshi)
     # offshore/EU books are not targets by default
-    assert all(e.quote.book in ScanConfig().target_books for e in edges)
+    assert all(e.quote.book in US_TARGETS for e in edges)
     for e in edges:
         assert 0.02 <= e.ev <= 0.20
         assert 0 < e.stake <= 20

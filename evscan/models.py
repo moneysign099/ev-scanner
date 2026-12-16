@@ -23,6 +23,7 @@ class Quote:
     kalshi_side: str | None = None       # "yes" or "no"
     kalshi_price: float | None = None    # dollars per contract, before fee
     kalshi_size: float | None = None     # contracts available at that price
+    player: str | None = None            # player props: whose stat this is
 
 
 @dataclass(frozen=True)

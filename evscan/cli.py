@@ -16,7 +16,7 @@ from .match import attach_kalshi
 from .models import Edge
 from .odds import decimal_to_american, prob_to_decimal
 from .oddsapi import SPORTS, OddsApiClient, parse_events
-from .scan import DEFAULT_FETCH, US_BOOKS, ScanConfig, find_edges
+from .scan import US_BOOKS, ScanConfig, find_edges
 
 DATA = Path(__file__).parent / "data"
 
@@ -45,6 +45,8 @@ def describe(e: Edge) -> tuple[str, str]:
         pick = f"{q.outcome} {q.point:+g}"
     else:
         pick = f"{q.outcome} {q.point:g}"
+    if q.book == "kalshi" and q.market != "h2h":
+        pick = q.outcome
     if q.book == "kalshi":
         size = f", {q.kalshi_size:g} avail" if q.kalshi_size is not None else ""
         pick += f" [{q.kalshi_side.upper()} {q.kalshi_ticker} @ {q.kalshi_price * 100:.0f}c{size}]"
@@ -97,12 +99,6 @@ def append_csv(path: Path, rows: list[dict]) -> None:
         w.writerows(rows)
 
 
-def save_raw(folder: str, name: str, payload) -> None:
-    path = Path(folder)
-    path.mkdir(parents=True, exist_ok=True)
-    (path / name).write_text(json.dumps(payload))
-
-
 def load_saved(folder: Path, sports: list[str], prefix: str = ""):
     """Load saved API responses (bundled demo data or a --save-raw folder)."""
     events, games = [], []
@@ -122,8 +118,8 @@ def cmd_scan(args) -> int:
         devig=args.devig, min_edge=args.min_edge / 100, bankroll=args.bankroll,
         kelly_multiplier=args.kelly, max_quote_age=timedelta(minutes=args.max_age),
         allow_consensus=not args.no_consensus,
-        target_books=(set(US_BOOKS) if args.books == "us" else
-                      None if args.books == "all" else set(args.books.split(","))),
+        target_books=(None if args.books == "all" else set(US_BOOKS) if args.books == "us"
+                      else set(args.books.split(","))),
         markets=set(args.markets.split(",")),
     )
     now = None
@@ -135,35 +131,23 @@ def cmd_scan(args) -> int:
         elif args.max_age == 10:
             cfg.max_quote_age = timedelta(days=3650)  # saved data is old by definition
     else:
+        from .pipeline import ScanRequest, run_scan
         load_dotenv()
         odds = OddsApiClient(os.environ.get("ODDS_API_KEY", ""))
-        events, games = [], []
-        if args.books == "us":
-            fetch = DEFAULT_FETCH
-        elif args.books == "all":
-            fetch = None   # whole regions
-        else:
-            fetch = sorted({"pinnacle", *args.books.split(",")} - {"kalshi"})
-        for sport in sports:
-            events += odds.get_odds(sport, regions=args.regions.split(","),
-                                    markets=args.markets.split(","), bookmakers=fetch)
-            if args.save_raw:
-                save_raw(args.save_raw, f"odds_{sport}.json", odds.last_payload)
-        print(f"Odds API credits left: {odds.requests_remaining}", file=sys.stderr)
-        if not args.no_kalshi:
-            kalshi = KalshiClient()
-            for sport in sports:
-                try:
-                    games += kalshi.get_games(sport)
-                    if args.save_raw:
-                        save_raw(args.save_raw, f"kalshi_{sport}.json",
-                                 {"markets": kalshi.last_markets})
-                except Exception as exc:  # Kalshi being down shouldn't stop the book scan
-                    print(f"Kalshi {sport} skipped: {exc}", file=sys.stderr)
+        req = ScanRequest(sports=sports, horizon=timedelta(hours=args.horizon),
+                          props_games=args.props, props_markets=args.prop_markets)
+        res = run_scan(odds, KalshiClient(), cfg, req)
+        print(f"{len(res.events)} games in {','.join(res.sports) or 'no sports'}, "
+              f"{res.matched} matched to Kalshi, {res.priced} Kalshi contracts priced, "
+              f"props for {len(res.props_games)} games. "
+              f"{res.credits_used} credits used, {res.credits_left} left", file=sys.stderr)
+        return output(args, res.edges, None)
     matched = attach_kalshi(events, games, args.kalshi_contracts) if games else 0
     print(f"{len(events)} games, {matched} matched to Kalshi", file=sys.stderr)
+    return output(args, find_edges(events, cfg, now=now), now)
 
-    edges = find_edges(events, cfg, now=now)
+
+def output(args, edges, now) -> int:
     found_at = now or datetime.now(timezone.utc)
     if args.json:
         print(json.dumps([edge_dict(e, found_at) for e in edges], indent=2))
@@ -182,26 +166,36 @@ def open_store(args):
     return store
 
 
-def cmd_poll(args) -> int:
-    import time
-    from .poller import PollConfig, poll_once
+def _poll_setup(args):
+    from .poller import PollConfig
     load_dotenv()
     store = open_store(args)
     odds = OddsApiClient(os.environ.get("ODDS_API_KEY", ""))
-    kalshi = None if args.no_kalshi else KalshiClient()
     scan_cfg = ScanConfig(min_edge=args.min_edge / 100, bankroll=args.bankroll)
     cfg = PollConfig(sports=[s.strip() for s in args.sports.split(",") if s.strip()],
                      horizon=timedelta(hours=args.horizon),
-                     min_interval=timedelta(minutes=args.min_interval),
-                     reserve_credits=args.reserve)
+                     min_interval=timedelta(minutes=getattr(args, "min_interval", 5)),
+                     reserve_credits=args.reserve, props_games=getattr(args, "props", 0),
+                     props_markets=getattr(args, "prop_markets", 1))
+    return store, odds, scan_cfg, cfg
+
+
+def _print_result(res, tz) -> None:
+    print(f"{datetime.now(ZoneInfo(tz)):%a %H:%M} {res.status}: {res.note}")
+    for e in res.new_edges:
+        game, pick = describe(e)
+        print(f"  NEW {e.ev * 100:.1f}%  {game}  {pick}  {fmt_american(e.quote.decimal)}  "
+              f"stake ${e.stake:,.2f}")
+
+
+def cmd_poll(args) -> int:
+    import time
+    from .poller import poll_once
+    store, odds, scan_cfg, cfg = _poll_setup(args)
     while True:
         try:
-            res = poll_once(store, odds, kalshi, scan_cfg, cfg)
-            print(f"{datetime.now(ZoneInfo(args.tz)):%a %H:%M} {res.status}: {res.note}")
-            for e in res.new_edges:
-                game, pick = describe(e)
-                print(f"  NEW {e.ev * 100:.1f}%  {e.quote.book}  {game}  {pick}  "
-                      f"{fmt_american(e.quote.decimal)}  stake ${e.stake:,.2f}")
+            _print_result(poll_once(store, odds, KalshiClient(), scan_cfg, cfg, force=args.force),
+                          args.tz)
         except Exception as exc:
             if not args.loop:
                 raise
@@ -209,6 +203,26 @@ def cmd_poll(args) -> int:
         if not args.loop:
             return 0
         time.sleep(args.every * 60)
+
+
+def cmd_run_requests(args) -> int:
+    from .poller import run_requests
+    store, odds, scan_cfg, cfg = _poll_setup(args)
+    results = run_requests(store, odds, KalshiClient(), scan_cfg, cfg)
+    if not results:
+        print("No pending scan requests.")
+    for res in results:
+        _print_result(res, args.tz)
+    return 0
+
+
+def cmd_request(args) -> int:
+    """Queue a scan request, as the app does (useful for testing)."""
+    store = open_store(args)
+    rid = store.add_request([s.strip() for s in args.sports.split(",") if s.strip()],
+                            args.props, args.prop_markets)
+    print(f"Scan request {rid} queued: {store.request(rid)}")
+    return 0
 
 
 def cmd_report(args) -> int:
@@ -247,9 +261,14 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--markets", default="h2h,spreads,totals")
     s.add_argument("--regions", default="us,us2,eu",
                    help="Odds API regions, used with --books all (eu carries Pinnacle)")
-    s.add_argument("--books", default="us",
-                   help="target books: 'us' (licensed US books + Kalshi, default), 'all', "
-                        "or a list like draftkings,fanduel,kalshi")
+    s.add_argument("--books", default="kalshi",
+                   help="where you bet: 'kalshi' (default), 'us' (US books + Kalshi), 'all' "
+                        "(only with --demo/--replay)")
+    s.add_argument("--props", type=int, default=0, metavar="N",
+                   help="price player props for the next N games (1 credit per market per game)")
+    s.add_argument("--prop-markets", type=int, default=1, metavar="M",
+                   help="prop markets per game, points first (default 1)")
+    s.add_argument("--horizon", type=float, default=36, help="hours ahead to scan")
     s.add_argument("--min-edge", type=float, default=2.0, help="minimum EV in percent (default 2)")
     s.add_argument("--devig", choices=["multiplicative", "power"], default="power")
     s.add_argument("--bankroll", type=float, default=1000.0)
@@ -264,23 +283,38 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--json", action="store_true")
     s.add_argument("--log-csv", help="append every edge found to this CSV")
     s.add_argument("--demo", action="store_true", help="use bundled sample data, no network")
-    s.add_argument("--save-raw", metavar="DIR", help="save raw API responses here (for replay)")
     s.add_argument("--replay", metavar="DIR", help="scan saved responses instead of calling APIs")
     s.set_defaults(func=cmd_scan)
 
+    def poll_args(sp, scan_opts=True):
+        sp.add_argument("--db", help="database URL or SQLite path (default $DATABASE_URL or evscan.db)")
+        sp.add_argument("--sports", default="nba,nfl,nhl")
+        if scan_opts:
+            sp.add_argument("--min-edge", type=float, default=2.0)
+            sp.add_argument("--bankroll", type=float, default=1000.0)
+            sp.add_argument("--horizon", type=float, default=36, help="hours ahead to look for games")
+            sp.add_argument("--reserve", type=int, default=20, help="credits never to spend")
+        sp.add_argument("--props", type=int, default=0, metavar="N",
+                        help="player props for the next N games")
+        sp.add_argument("--prop-markets", type=int, default=1, metavar="M")
+        sp.add_argument("--tz", default="America/Los_Angeles")
+
     po = sub.add_parser("poll", parents=[common], help="one budget-aware scan into the database")
-    po.add_argument("--db", help="database URL or SQLite path (default $DATABASE_URL or evscan.db)")
-    po.add_argument("--sports", default="nba,nfl,nhl")
-    po.add_argument("--min-edge", type=float, default=2.0)
-    po.add_argument("--bankroll", type=float, default=1000.0)
-    po.add_argument("--horizon", type=float, default=36, help="hours ahead to look for games")
+    poll_args(po)
     po.add_argument("--min-interval", type=float, default=5, help="minutes between paid scans")
-    po.add_argument("--reserve", type=int, default=20, help="credits never to spend")
-    po.add_argument("--no-kalshi", action="store_true")
+    po.add_argument("--force", action="store_true", help="scan now, ignoring the budget spacing")
     po.add_argument("--loop", action="store_true", help="keep polling")
     po.add_argument("--every", type=float, default=5, help="minutes between cycles with --loop")
-    po.add_argument("--tz", default="America/Los_Angeles")
     po.set_defaults(func=cmd_poll)
+
+    rr = sub.add_parser("run-requests", parents=[common],
+                        help="answer scan requests made from the app (what GitHub Actions runs)")
+    poll_args(rr)
+    rr.set_defaults(func=cmd_run_requests)
+
+    rq = sub.add_parser("request", parents=[common], help="queue a scan request, as the app does")
+    poll_args(rq, scan_opts=False)
+    rq.set_defaults(func=cmd_request)
 
     r = sub.add_parser("report", parents=[common], help="show live edges and CLV from the database")
     r.add_argument("--db")
@@ -291,7 +325,8 @@ def main(argv: list[str] | None = None) -> int:
     k.set_defaults(func=cmd_kalshi_series)
 
     argv = sys.argv[1:] if argv is None else argv
-    if not argv or argv[0] not in ("scan", "poll", "report", "kalshi-series", "-h", "--help"):
+    if not argv or argv[0] not in ("scan", "poll", "run-requests", "request", "report", "kalshi-series",
+                                     "-h", "--help"):
         argv = ["scan", *argv]
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING,

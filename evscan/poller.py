@@ -1,8 +1,9 @@
-"""One polling cycle: decide whether to spend credits, scan, store, settle CLV.
+"""Run scans and store their results.
 
-Meant to be run on a schedule (GitHub Actions cron, a cron job, or `--loop`).
-Each cycle is cheap to skip, so the schedule can be frequent; the budget check
-decides how often credits are actually spent.
+Scans happen on demand: the app inserts a row into `scan_requests`, the
+database asks GitHub Actions to run `evscan run-requests`, and that command
+scans, stores edges and marks the request done. `poll_once` is the same scan
+for a manual or scheduled run, with a budget check.
 """
 from __future__ import annotations
 
@@ -12,24 +13,23 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 from .kalshi import KalshiClient
-from .match import attach_kalshi
 from .models import Edge
 from .oddsapi import OddsApiClient
-from .scan import DEFAULT_FETCH, FairLine, ScanConfig, find_edges
+from .pipeline import ScanRequest, active_sports, estimate_cost, run_scan
+from .scan import ScanConfig
 from .store import Store, edge_key
 
 log = logging.getLogger(__name__)
-
-CREDITS_PER_SPORT = 3          # 3 markets, 10 named books = 1 region
 
 
 @dataclass
 class PollConfig:
     sports: list[str] = field(default_factory=lambda: ["nba", "nfl", "nhl"])
-    horizon: timedelta = timedelta(hours=36)   # only scan sports with games starting this soon
+    horizon: timedelta = timedelta(hours=36)   # only games starting this soon
     min_interval: timedelta = timedelta(minutes=5)
     reserve_credits: int = 20                  # never spend below this
-    use_kalshi: bool = True
+    props_games: int = 0                       # player props for the next N games
+    props_markets: int = 1                     # prop markets per game
     send_push: bool = True
 
 
@@ -39,6 +39,8 @@ class PollResult:
     note: str = ""
     edges: list[Edge] = field(default_factory=list)
     new_edges: list[Edge] = field(default_factory=list)
+    credits_used: int | None = None
+    credits_left: int | None = None
 
 
 def seconds_left_in_month(now: datetime) -> float:
@@ -48,9 +50,8 @@ def seconds_left_in_month(now: datetime) -> float:
 
 
 def budget_interval(credits_left: int, cost: int, now: datetime, cfg: PollConfig) -> timedelta:
-    """Spacing between paid scans that spreads the remaining credits over the
-    rest of the month. The Odds API resets on the billing date, which this
-    approximates with the calendar month."""
+    """Spacing between scheduled scans that spreads the remaining credits over
+    the rest of the month (the calendar month approximates the billing cycle)."""
     usable = credits_left - cfg.reserve_credits
     if usable < cost:
         return timedelta.max
@@ -58,50 +59,41 @@ def budget_interval(credits_left: int, cost: int, now: datetime, cfg: PollConfig
     return max(cfg.min_interval, timedelta(seconds=seconds_left_in_month(now) / runs_left))
 
 
-def poll_once(store: Store, odds: OddsApiClient, kalshi: KalshiClient | None,
-              scan_cfg: ScanConfig, cfg: PollConfig, now: datetime | None = None) -> PollResult:
+def _request(cfg: PollConfig) -> ScanRequest:
+    return ScanRequest(sports=cfg.sports, horizon=cfg.horizon, props_games=cfg.props_games,
+                       props_markets=cfg.props_markets)
+
+
+def poll_once(store: Store, odds: OddsApiClient, kalshi: KalshiClient, scan_cfg: ScanConfig,
+              cfg: PollConfig, now: datetime | None = None, force: bool = False) -> PollResult:
+    """One scan, unless the budget says to wait (force skips that wait, never the reserve)."""
     now = now or datetime.now(timezone.utc)
-
-    # 1. Which sports have games soon? Free call.
-    active = []
-    for sport in cfg.sports:
-        times = odds.get_event_times(sport)
-        if any(now < t <= now + cfg.horizon for t in times):
-            active.append(sport)
-    if not active:
-        return _skip(store, now, cfg, "no games inside the horizon")
-    cost = CREDITS_PER_SPORT * len(active)
-
-    # 2. Budget: is it time for another paid scan?
+    req = _request(cfg)
+    sports = active_sports(odds, req, now)                 # free call
+    if not sports:
+        return _skip(store, now, "no games inside the horizon")
+    cost = estimate_cost(len(sports), req)
+    left = int(odds.requests_remaining) if odds.requests_remaining else None
+    if left is not None and left - cost < cfg.reserve_credits:
+        return _skip(store, now, f"credit reserve reached ({left} left, this scan needs ~{cost})")
     last = store.last_fetch()
-    if last:
-        last_at, credits_left = last
-        if credits_left is not None:
-            wait = budget_interval(credits_left, cost, now, cfg)
-            if wait == timedelta.max:
-                return _skip(store, now, cfg, f"credit reserve reached ({credits_left} left)")
-            if now - last_at < wait:
-                return _skip(store, now, cfg, f"budget: next scan after {last_at + wait:%H:%M} UTC")
+    if not force and last and last[1] is not None:
+        wait = budget_interval(last[1], cost, now, cfg)
+        if wait == timedelta.max:
+            return _skip(store, now, f"credit reserve reached ({last[1]} left)")
+        if now - last[0] < wait:
+            return _skip(store, now, f"budget: next scan after {last[0] + wait:%H:%M} UTC")
 
-    # 3. Scan
-    run_id = store.start_run(now, active)
-    events, games = [], []
-    for sport in active:
-        events += odds.get_odds(sport, bookmakers=DEFAULT_FETCH)
-    if kalshi and cfg.use_kalshi:
-        for sport in active:
-            try:
-                games += kalshi.get_games(sport)
-            except Exception as exc:
-                log.warning("kalshi %s skipped: %s", sport, exc)
-    matched = attach_kalshi(events, games) if games else 0
-    fair: list[FairLine] = []
-    edges = find_edges(events, scan_cfg, now=now, fair_out=fair)
+    run_id = store.start_run(now, sports)
+    try:
+        res = run_scan(odds, kalshi, scan_cfg, req, now=now, sports=sports)
+    except Exception as exc:
+        store.finish_run(run_id, "error", datetime.now(timezone.utc), note=str(exc)[:300])
+        raise
 
-    # 4. Store: which edges are new since the last run (for alerts)?
     prev_live = {e.edge_key for e in store.live_edges()}
-    store.upsert_edges(run_id, edges, now)
-    new = [e for e in edges if edge_key(e) not in prev_live]
+    store.upsert_edges(run_id, res.edges, now)
+    new = [e for e in res.edges if edge_key(e) not in prev_live]
     if new and cfg.send_push:
         tokens = store.push_tokens()
         if tokens:
@@ -111,20 +103,57 @@ def poll_once(store: Store, odds: OddsApiClient, kalshi: KalshiClient | None,
                 store.drop_push_token(t)
             log.info("push: %d sent, %d dead tokens removed", sent, len(dead))
     tracked = store.edge_event_ids(now)
-    store.save_fair_lines(fair, {e.event_id: e for e in events}, now, only_events=tracked)
+    store.save_fair_lines(res.fair, {e.event_id: e for e in res.events}, now, only_events=tracked)
     settled = store.settle_closing_lines(now)
-
-    credits_left = int(odds.requests_remaining) if odds.requests_remaining else None
+    props = f", props for {len(res.props_games)} games" if res.props_games else ""
     store.finish_run(run_id, "ok", datetime.now(timezone.utc),
-                     note=f"{settled} closing lines settled", credits_used=cost,
-                     credits_left=credits_left, events=len(events), kalshi_matched=matched,
-                     edges=len(edges))
-    return PollResult("ok", f"{len(edges)} edges ({len(new)} new), {credits_left} credits left",
-                      edges, new)
+                     note=f"{res.priced} Kalshi contracts priced{props}; "
+                          f"{settled} closing lines settled",
+                     credits_used=res.credits_used, credits_left=res.credits_left,
+                     events=len(res.events), kalshi_matched=res.matched, edges=len(res.edges))
+    return PollResult("ok", f"{len(res.edges)} edges ({len(new)} new) from {len(res.events)} games"
+                      f"{props}; {res.credits_used} credits used, {res.credits_left} left",
+                      res.edges, new, res.credits_used, res.credits_left)
 
 
-def _skip(store: Store, now: datetime, cfg: PollConfig, why: str) -> PollResult:
-    # settling closing lines needs no API calls, so do it on skipped cycles too
+def run_requests(store: Store, odds: OddsApiClient, kalshi: KalshiClient, scan_cfg: ScanConfig,
+                 base: PollConfig, now: datetime | None = None, rounds: int = 3) -> list[PollResult]:
+    """Answer the app's pending scan requests. All requests pending at once get
+    one scan, with the newest request's settings. Requests that arrive during
+    a scan are picked up by the next round."""
+    results = []
+    for _ in range(rounds):
+        pending = store.pending_requests()
+        if not pending:
+            break
+        newest, ids = pending[-1], [r["id"] for r in pending]
+        start = now or datetime.now(timezone.utc)
+        store.mark_requests(ids, "running", started_at=start)
+        cfg = PollConfig(sports=newest["sports"] or base.sports, horizon=base.horizon,
+                         reserve_credits=base.reserve_credits, props_games=newest["props_games"],
+                         props_markets=newest["props_markets"], send_push=base.send_push)
+        try:
+            res = poll_once(store, odds, kalshi, scan_cfg, cfg, now=start, force=True)
+        except Exception as exc:
+            store.mark_requests(ids, "error", finished_at=datetime.now(timezone.utc),
+                                note=f"Scan failed: {exc}"[:300])
+            raise
+        store.mark_requests(ids, "done" if res.status == "ok" else "skipped",
+                            finished_at=datetime.now(timezone.utc), note=res.note,
+                            credits_used=res.credits_used or 0,
+                            credits_left=res.credits_left if res.credits_left is not None
+                            else _left(odds),
+                            edges=len(res.edges))
+        results.append(res)
+    return results
+
+
+def _left(odds: OddsApiClient) -> int | None:
+    return int(odds.requests_remaining) if odds.requests_remaining else None
+
+
+def _skip(store: Store, now: datetime, why: str) -> PollResult:
+    # settling closing lines needs no API calls, so do it on skipped runs too
     store.settle_closing_lines(now)
     log.info("skip: %s", why)
     return PollResult("skipped", why)

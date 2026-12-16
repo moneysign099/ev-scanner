@@ -5,10 +5,19 @@ export type Settings = {
   books: string[] | null; // null = all
   alerts: boolean;
   alertMinEv?: number; // threshold for push alerts
+  scanSports: string[]; // what "Scan now" asks for
+  propsGames: number; // player props for the next N games (1 credit each)
 };
 
 const KEY = 'ev-scanner/settings';
-export const DEFAULT_SETTINGS: Settings = { minEv: 0.02, books: null, alerts: false };
+export const ALL_SPORTS = ['nba', 'nfl', 'nhl'];
+export const DEFAULT_SETTINGS: Settings = {
+  minEv: 0.02,
+  books: null,
+  alerts: false,
+  scanSports: ALL_SPORTS,
+  propsGames: 0,
+};
 
 export async function loadSettings(): Promise<Settings> {
   const raw = await AsyncStorage.getItem(KEY);

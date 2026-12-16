@@ -75,6 +75,23 @@ create table if not exists fair_snapshots (
     primary key (event_id, market, point_key, outcome, captured_at)
 );
 
+-- Scans asked for from the app. A database trigger asks GitHub Actions to run
+-- `evscan run-requests`, which answers every pending request with one scan.
+create table if not exists scan_requests (
+    id {serial} primary key,
+    requested_at {ts} not null default {now},
+    status text not null default 'pending',   -- pending, running, done, skipped, error
+    sports text not null default 'nba,nfl,nhl',
+    props_games integer not null default 0,
+    props_markets integer not null default 1,
+    started_at {ts},
+    finished_at {ts},
+    note text,
+    credits_used integer,
+    credits_left integer,
+    edges integer
+);
+
 create table if not exists push_tokens (
     token text primary key,
     created_at {ts} not null,
@@ -85,9 +102,11 @@ create table if not exists push_tokens (
 # Postgres only: read-only views for the mobile app and row-level security so
 # Supabase's public "anon" key can read edges and register push tokens, nothing more.
 APP_SQL = """
+-- An edge is live if the latest scan that covered its sport still found it.
 create or replace view live_edges with (security_invoker = true) as
     select e.* from edges e
-    where e.last_run_id = (select max(id) from runs where status = 'ok')
+    where e.last_run_id = (select max(r.id) from runs r where r.status = 'ok'
+                             and (',' || r.sports || ',') like ('%,' || e.sport || ',%'))
       and e.commence_time > now();
 
 create or replace view clv_summary with (security_invoker = true) as
@@ -103,6 +122,49 @@ alter table runs enable row level security;
 alter table edges enable row level security;
 alter table fair_snapshots enable row level security;
 alter table push_tokens enable row level security;
+alter table scan_requests enable row level security;
+
+-- On a new scan request, call GitHub's workflow_dispatch for poll.yml. The
+-- token lives in Supabase Vault under the name github_dispatch_token. Errors
+-- are written to the request's note instead of failing the insert.
+create or replace function dispatch_scan() returns trigger
+language plpgsql security definer set search_path = public as $fn$
+declare tok text;
+begin
+  begin
+    execute 'select decrypted_secret from vault.decrypted_secrets where name = $1'
+      into tok using 'github_dispatch_token';
+  exception when others then tok := null;
+  end;
+  if tok is null then
+    update scan_requests set status = 'error',
+           note = 'Scan button not set up yet: github_dispatch_token is missing from Vault'
+     where id = new.id;
+    return new;
+  end if;
+  execute 'select net.http_post(url := $1, body := $2, headers := $3)'
+    using 'https://api.github.com/repos/moneysign099/ev-scanner/actions/workflows/poll.yml/dispatches',
+          jsonb_build_object('ref', 'main'),
+          jsonb_build_object('Authorization', 'Bearer ' || tok,
+                             'Accept', 'application/vnd.github+json',
+                             'X-GitHub-Api-Version', '2022-11-28',
+                             'User-Agent', 'evscan', 'Content-Type', 'application/json');
+  return new;
+exception when others then
+  update scan_requests set status = 'error', note = 'Could not start the scan: ' || sqlerrm
+   where id = new.id;
+  return new;
+end $fn$;
+
+drop trigger if exists scan_requests_dispatch on scan_requests;
+create trigger scan_requests_dispatch after insert on scan_requests
+    for each row execute function dispatch_scan();
+
+do $$ begin
+  if exists (select 1 from pg_available_extensions where name = 'pg_net') then
+    create extension if not exists pg_net;
+  end if;
+end $$;
 
 do $$ begin
   if exists (select 1 from pg_roles where rolname = 'anon') then
@@ -114,16 +176,25 @@ do $$ begin
     create policy anon_register on push_tokens for insert to anon with check (true);
     drop policy if exists anon_update on push_tokens;
     create policy anon_update on push_tokens for update to anon using (true) with check (true);
+    drop policy if exists anon_read on scan_requests;
+    create policy anon_read on scan_requests for select to anon using (true);
+    -- the app may only ask for a modest scan; the poller still keeps a credit reserve
+    drop policy if exists anon_request on scan_requests;
+    create policy anon_request on scan_requests for insert to anon with check (
+        status = 'pending' and props_games between 0 and 5 and props_markets between 1 and 3
+        and sports ~ '^[a-z]+(,[a-z]+)*$');
     grant select on live_edges, clv_summary, last_run to anon;
     grant select on runs, edges to anon;
+    grant select, insert on scan_requests to anon;
     grant insert, update on push_tokens to anon;
   end if;
 end $$;
 """
 
 PG_TYPES = {"serial": "bigint generated always as identity", "ts": "timestamptz",
-            "real": "double precision"}
-SQLITE_TYPES = {"serial": "integer", "ts": "text", "real": "real"}
+            "real": "double precision", "now": "now()"}
+SQLITE_TYPES = {"serial": "integer", "ts": "text", "real": "real",
+                "now": "(strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now'))"}
 
 
 def edge_key(e: Edge) -> str:
@@ -227,6 +298,33 @@ class Store:
         row = self.execute("select max(id) from runs where status = 'ok'").fetchone()
         return row[0] if row else None
 
+    # -- scan requests from the app ---------------------------------------
+    def add_request(self, sports: list[str], props_games: int = 0, props_markets: int = 1) -> int:
+        cur = self.execute("insert into scan_requests (sports, props_games, props_markets) "
+                           "values (?, ?, ?)" + (" returning id" if self.is_pg else ""),
+                           (",".join(sports), props_games, props_markets))
+        rid = cur.fetchone()[0] if self.is_pg else cur.lastrowid
+        self.commit()
+        return rid
+
+    def pending_requests(self) -> list[dict]:
+        rows = self.execute("""select id, sports, props_games, props_markets from scan_requests
+                               where status = 'pending' order by id""").fetchall()
+        return [{"id": r[0], "sports": [s for s in (r[1] or "").split(",") if s],
+                 "props_games": r[2], "props_markets": r[3]} for r in rows]
+
+    def mark_requests(self, ids: list[int], status: str, **fields):
+        cols = ["status = ?"] + [f"{k} = ?" for k in fields]
+        for rid in ids:
+            self.execute(f"update scan_requests set {', '.join(cols)} where id = ?",
+                         (status, *fields.values(), rid))
+        self.commit()
+
+    def request(self, rid: int) -> dict | None:
+        row = self.execute("""select status, note, credits_used, credits_left, edges
+                              from scan_requests where id = ?""", (rid,)).fetchone()
+        return dict(zip(("status", "note", "credits_used", "credits_left", "edges"), row)) if row else None
+
     # -- edges ------------------------------------------------------------
     def upsert_edges(self, run_id: int, edges: list[Edge], seen_at: datetime):
         for e in edges:
@@ -254,16 +352,22 @@ class Store:
         self.commit()
 
     def live_edges(self) -> list[LiveEdge]:
-        run = self.latest_ok_run()
-        if run is None:
+        """Edges still found by the latest scan that covered their sport."""
+        latest: dict[str, int] = {}
+        for rid, sports in self.execute("select id, sports from runs where status = 'ok'").fetchall():
+            for sp in (sports or "").split(","):
+                latest[sp] = max(latest.get(sp, 0), rid)
+        if not latest:
             return []
         rows = self.execute("""select edge_key, sport, commence_time, home_team, away_team, book,
                                       market, outcome, point, decimal_odds, fair_prob, ev, stake,
-                                      first_seen_at, kalshi_ticker
-                               from edges where last_run_id = ? order by ev desc""", (run,))
+                                      first_seen_at, kalshi_ticker, last_run_id
+                               from edges order by ev desc""")
         out = []
         for r in rows.fetchall():
             r = list(r)
+            if latest.get(r[1]) != r.pop():
+                continue
             r[2], r[13] = self._t(r[2]), self._t(r[13])
             out.append(LiveEdge(*r))
         return out

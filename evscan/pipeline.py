@@ -1,0 +1,115 @@
+"""One full Kalshi scan: fetch, match, price every Kalshi contract, find edges.
+
+Credits are only spent on The Odds API: 3 per sport for game lines, and one per
+prop market per game for player props (only for the games chosen).
+"""
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+
+from .kalshi import KalshiClient, KalshiGame
+from .ladders import PROP_PRIORITY, Rung, price_rungs
+from .match import attach_kalshi, match_games
+from .models import Edge, Event
+from .oddsapi import OddsApiClient
+from .scan import DEFAULT_FETCH, FairLine, ScanConfig, find_edges, find_ladder_edges
+
+log = logging.getLogger(__name__)
+
+CREDITS_PER_SPORT = 3
+
+
+@dataclass
+class ScanRequest:
+    sports: list[str] = field(default_factory=lambda: ["nba", "nfl", "nhl"])
+    horizon: timedelta = timedelta(hours=36)   # only games starting within this
+    props_games: int = 0                       # how many upcoming games get props
+    props_markets: int = 1                     # prop markets per game, by PROP_PRIORITY
+
+
+@dataclass
+class ScanResult:
+    events: list[Event]
+    edges: list[Edge]
+    fair: list[FairLine]
+    kalshi_games: int
+    matched: int
+    rungs: int
+    priced: int
+    props_games: list[str]
+    credits_used: int
+    credits_left: int | None
+    sports: list[str]
+
+
+def active_sports(odds: OddsApiClient, req: ScanRequest, now: datetime) -> list[str]:
+    """Sports with a game inside the horizon. Uses the free /events endpoint."""
+    out = []
+    for sport in req.sports:
+        if any(now < t <= now + req.horizon for t in odds.get_event_times(sport)):
+            out.append(sport)
+    return out
+
+
+def estimate_cost(n_sports: int, req: ScanRequest) -> int:
+    return CREDITS_PER_SPORT * n_sports + req.props_games * req.props_markets
+
+
+def _suffix_map(games: list[KalshiGame], events: list[Event]) -> dict[str, Event]:
+    by_id = {e.event_id: e for e in events}
+    out = {}
+    for event_id, (game, _) in match_games(games, events).items():
+        out[game.event_ticker.split("-", 1)[1]] = by_id[event_id]
+    return out
+
+
+def run_scan(odds: OddsApiClient, kalshi: KalshiClient, cfg: ScanConfig, req: ScanRequest,
+             now: datetime | None = None, sports: list[str] | None = None) -> ScanResult:
+    now = now or datetime.now(timezone.utc)
+    sports = sports if sports is not None else active_sports(odds, req, now)
+    before = int(odds.requests_used) if odds.requests_used else None
+    events: list[Event] = []
+    games: list[KalshiGame] = []
+    rungs: list[Rung] = []
+    for sport in sports:
+        events += [e for e in odds.get_odds(sport, bookmakers=DEFAULT_FETCH)
+                   if now < e.commence_time <= now + req.horizon]
+        games += kalshi.get_games(sport)
+        rungs += kalshi.get_rungs(sport)
+
+    matched = attach_kalshi(events, games)
+    suffix_to_event = _suffix_map(games, events)
+
+    # Player props: the soonest games that Kalshi lists props for.
+    props_for: list[str] = []
+    if req.props_games > 0:
+        markets_by_suffix: dict[str, set[str]] = {}
+        for r in rungs:
+            if r.kind == "prop" and r.suffix in suffix_to_event:
+                markets_by_suffix.setdefault(r.suffix, set()).add(r.odds_market)
+        upcoming = sorted(markets_by_suffix, key=lambda s: suffix_to_event[s].commence_time)
+        for suffix in upcoming[:req.props_games]:
+            ev = suffix_to_event[suffix]
+            wanted = [m for m in PROP_PRIORITY if m in markets_by_suffix[suffix]][:req.props_markets]
+            if not wanted:
+                continue
+            try:
+                ev.quotes.extend(odds.get_event_odds(ev.sport, ev, wanted, DEFAULT_FETCH))
+                props_for.append(f"{ev.away_team} @ {ev.home_team}")
+            except Exception as exc:
+                log.warning("props for %s skipped: %s", suffix, exc)
+
+    fair: list[FairLine] = []
+    edges = find_edges(events, cfg, now=now, fair_out=fair)          # Kalshi game winners
+    priced = price_rungs(rungs, suffix_to_event, cfg.devig)
+    edges += find_ladder_edges(priced, cfg, now=now, fair_out=fair)  # spreads, totals, props
+    edges.sort(key=lambda e: e.ev, reverse=True)
+
+    after = int(odds.requests_used) if odds.requests_used else None
+    used = after - before if (after is not None and before is not None) else estimate_cost(
+        len(sports), ScanRequest(props_games=len(props_for), props_markets=req.props_markets))
+    left = int(odds.requests_remaining) if odds.requests_remaining else None
+    return ScanResult(events, edges, fair, len(games), matched, len(rungs), len(priced),
+                      props_for, used, left, sports)

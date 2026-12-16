@@ -3,20 +3,36 @@ import { useCallback, useMemo, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { EdgeCard } from '@/components/EdgeCard';
+import { ScanPanel } from '@/components/ScanPanel';
 import { fetchLiveEdges, isDemo } from '@/lib/api';
-import { ago, bookName } from '@/lib/format';
+import { ago, isProp } from '@/lib/format';
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, type Settings } from '@/lib/settings';
 import { useTheme } from '@/lib/theme';
 import type { EdgeRow } from '@/lib/types';
 
 const MIN_EV_STEPS = [0.01, 0.02, 0.03, 0.05];
-const REFRESH_MS = 60_000;
+const REFRESH_MS = 60_000; // reads saved results only; never spends odds credits
+const KINDS = [
+  { key: 'all', label: 'All bets' },
+  { key: 'h2h', label: 'Winners' },
+  { key: 'spreads', label: 'Spreads' },
+  { key: 'totals', label: 'Totals' },
+  { key: 'props', label: 'Player props' },
+] as const;
+type Kind = (typeof KINDS)[number]['key'];
+
+function matchesKind(market: string, kind: Kind): boolean {
+  if (kind === 'all') return true;
+  if (kind === 'props') return isProp(market);
+  return market === kind;
+}
 
 export default function EdgesScreen() {
   const t = useTheme();
   const [edges, setEdges] = useState<EdgeRow[]>([]);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [sport, setSport] = useState<string | null>(null);
+  const [kind, setKind] = useState<Kind>('all');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -47,23 +63,14 @@ export default function EdgesScreen() {
   };
 
   const sports = useMemo(() => [...new Set(edges.map((e) => e.sport))].sort(), [edges]);
-  const books = useMemo(() => [...new Set(edges.map((e) => e.book))].sort(), [edges]);
   const shown = edges.filter(
     (e) =>
-      e.ev >= settings.minEv &&
-      (!sport || e.sport === sport) &&
-      (!settings.books || settings.books.includes(e.book)),
+      e.book === 'kalshi' && e.ev >= settings.minEv && (!sport || e.sport === sport) && matchesKind(e.market, kind),
   );
   const lastSeen = edges.reduce<string | null>(
     (m, e) => (m === null || e.last_seen_at > m ? e.last_seen_at : m),
     null,
   );
-
-  const toggleBook = (b: string) => {
-    const current = settings.books ?? books;
-    const next = current.includes(b) ? current.filter((x) => x !== b) : [...current, b];
-    update({ ...settings, books: next.length === books.length ? null : next });
-  };
 
   return (
     <>
@@ -93,6 +100,7 @@ export default function EdgesScreen() {
             {error ? (
               <Text style={[styles.banner, { backgroundColor: t.warnBg, color: t.warn }]}>{error}</Text>
             ) : null}
+            <ScanPanel settings={settings} onChange={update} onScanned={load} />
             <Text style={{ color: t.muted }}>
               {shown.length} of {edges.length} bets
               {lastSeen ? ` · scanned ${ago(lastSeen)}` : ''}
@@ -113,13 +121,8 @@ export default function EdgesScreen() {
               ))}
             </ScrollView>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-              {books.map((b) => (
-                <Chip
-                  key={b}
-                  label={bookName(b)}
-                  on={!settings.books || settings.books.includes(b)}
-                  onPress={() => toggleBook(b)}
-                />
+              {KINDS.map((k) => (
+                <Chip key={k.key} label={k.label} on={kind === k.key} onPress={() => setKind(k.key)} />
               ))}
             </ScrollView>
           </View>
@@ -127,7 +130,7 @@ export default function EdgesScreen() {
         ListEmptyComponent={
           loading ? undefined : (
             <Text style={[styles.empty, { color: t.muted }]}>
-              No bets above {settings.minEv * 100}% right now. Pull down to refresh.
+              No Kalshi bets above {settings.minEv * 100}% from the last scan. Tap Scan now for fresh prices.
             </Text>
           )
         }

@@ -136,6 +136,19 @@ class KalshiClient:
         log.info("kalshi %s: %d markets, %d games", series, len(markets), len(games))
         return games
 
+    def get_rungs(self, sport: str):
+        """All open ladder rungs (spreads, totals, props) for a sport."""
+        from .ladders import LADDER_SERIES, parse_rungs
+        cfg = LADDER_SERIES.get(sport, {})
+        series = [cfg.get("spread"), cfg.get("total"), *cfg.get("props", {})]
+        rungs = []
+        for s in filter(None, series):
+            try:
+                rungs += parse_rungs(self.get_markets(s), sport, s)
+            except Exception as exc:
+                log.warning("kalshi %s skipped: %s", s, exc)
+        return rungs
+
     def list_sports_series(self) -> list[dict]:
         data = self._get("/series", {"category": "Sports"})
         return data.get("series", [])

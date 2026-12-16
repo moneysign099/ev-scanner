@@ -2,7 +2,7 @@ import 'react-native-url-polyfill/auto';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 import demo from './demoEdges.json';
-import type { ClvSummary, EdgeRow, LastRun } from './types';
+import type { ClvSummary, EdgeRow, LastRun, ScanRequestRow } from './types';
 
 const url = process.env.EXPO_PUBLIC_SUPABASE_URL;
 const anonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
@@ -75,4 +75,75 @@ export async function savePushToken(token: string, minEv: number): Promise<void>
     .from('push_tokens')
     .upsert({ token, min_ev: minEv, created_at: new Date().toISOString() }, { onConflict: 'token' });
   if (error) throw new Error(error.message);
+}
+
+// ---- scans on request --------------------------------------------------
+// The app never calls the odds API itself. It adds a scan request; the
+// backend scans once and fills in the result.
+
+let demoRequest: ScanRequestRow | null = null;
+
+export async function requestScan(sports: string[], propsGames: number): Promise<ScanRequestRow> {
+  const row = { sports: sports.join(','), props_games: propsGames, props_markets: 1 };
+  if (!supabase) {
+    demoRequest = {
+      id: 1,
+      requested_at: new Date().toISOString(),
+      status: 'pending',
+      ...row,
+      finished_at: null,
+      note: null,
+      credits_used: null,
+      credits_left: null,
+      edges: null,
+    };
+    return demoRequest;
+  }
+  const { data, error } = await supabase.from('scan_requests').insert(row).select('*').single();
+  if (error) throw new Error(error.message);
+  return data as ScanRequestRow;
+}
+
+export async function fetchScanRequest(id: number): Promise<ScanRequestRow | null> {
+  if (!supabase) {
+    if (demoRequest && Date.now() - new Date(demoRequest.requested_at).getTime() > 3000) {
+      demoRequest = {
+        ...demoRequest,
+        status: 'done',
+        finished_at: new Date().toISOString(),
+        note: 'Sample data: no credits were used',
+        credits_used: 0,
+        credits_left: 500,
+        edges: demo.edges.length,
+      };
+    }
+    return demoRequest;
+  }
+  const { data, error } = await supabase.from('scan_requests').select('*').eq('id', id).maybeSingle();
+  if (error) throw new Error(error.message);
+  return data as ScanRequestRow | null;
+}
+
+// The latest scan request (to resume one in progress) and the latest known credit balance.
+export async function fetchScanState(): Promise<{ latest: ScanRequestRow | null; creditsLeft: number | null }> {
+  if (!supabase) return { latest: demoRequest, creditsLeft: demoRequest?.credits_left ?? 500 };
+  const [req, credits, run] = await Promise.all([
+    supabase.from('scan_requests').select('*').order('id', { ascending: false }).limit(1).maybeSingle(),
+    supabase
+      .from('scan_requests')
+      .select('credits_left, finished_at')
+      .not('credits_left', 'is', null)
+      .order('id', { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    supabase.from('last_run').select('credits_left, started_at').maybeSingle(),
+  ]);
+  if (req.error) throw new Error(req.error.message);
+  const fromReq = credits.data as { credits_left: number; finished_at: string | null } | null;
+  const fromRun = run.data as { credits_left: number | null; started_at: string } | null;
+  let creditsLeft = fromReq?.credits_left ?? fromRun?.credits_left ?? null;
+  if (fromReq && fromRun?.credits_left != null && fromReq.finished_at && fromRun.started_at > fromReq.finished_at) {
+    creditsLeft = fromRun.credits_left;
+  }
+  return { latest: req.data as ScanRequestRow | null, creditsLeft };
 }

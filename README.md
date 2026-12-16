@@ -1,13 +1,22 @@
 # ev-scanner
 
-Finds +EV sports bets by comparing US sportsbook and Kalshi prices to a fair
-line made from Pinnacle's odds with the vig removed.
+Finds +EV bets on Kalshi: game winners, spreads, totals and player props. Each
+Kalshi contract is priced from sportsbook lines (Pinnacle with the vig removed,
+or the average of several books), and the sportsbooks are only a reference for
+the fair price. Kalshi's taker fee is included in every EV.
+
+Kalshi lists ladders ("Over 226.5", "wins by over 8.5", "Ja Morant: 25+") while
+books quote one main line, so `evscan/model.py` fits a distribution to the
+book's line (normal for NBA/NFL margins and totals, Poisson for NHL goals,
+negative binomial for player stats) and reads off Kalshi's strike. A strike
+that a book quotes exactly uses the book's price as is; others are marked
+`+model`, and strikes too far from the book's line are skipped.
 
 Three parts:
 
 - `evscan` (this folder): the scanner, a command-line tool.
-- `evscan poll`: the backend that runs the scanner on a schedule into
-  Postgres/Supabase and sends push alerts (below).
+- `evscan run-requests`: the backend that scans when you tap **Scan now** in the
+  app, stores results in Postgres/Supabase and sends push alerts (below).
 - `app/`: the Expo mobile app that shows the bets ([app/README.md](app/README.md)).
 
 ## Setup
@@ -85,13 +94,33 @@ public anon key can only read bets and register push tokens.
 New edges at or above each phone's chosen EV are pushed through Expo's push
 service; tokens Expo reports as unregistered are removed.
 
-### Running it on a schedule
+### Scanning on request (Scan now in the app)
 
-`.github/workflows/poll.yml` runs `evscan poll` every 30 minutes on GitHub
-Actions. That uses about 1,440 of the 2,000 free Actions minutes a private repo
-gets each month, and matches the free and $30 Odds API plans. For 5-minute
-polling on a bigger plan, run `evscan poll --loop` on a small server instead.
-It needs two repository secrets:
+Nothing scans on a schedule, so no credits are spent until you ask. The flow:
+
+1. The app inserts a row into `scan_requests` (sports, and how many games get
+   player props). The insert policy caps props at 5 games.
+2. A trigger on that table calls GitHub's `workflow_dispatch` API for
+   `.github/workflows/poll.yml` through Supabase's `pg_net`, using a GitHub
+   token stored in Supabase Vault as `github_dispatch_token`.
+3. The workflow runs `evscan run-requests`, which answers all pending requests
+   with one scan and writes the credits used and left back to the request. It
+   never spends below a 20-credit reserve.
+
+A scan costs 3 credits per sport with games in the next 36 hours, plus 1 per
+game with player points. `python -m evscan request --sports nba` queues a
+request from the command line, and `evscan poll --force` scans directly.
+
+One-time setup:
+
+1. Create a fine-grained GitHub token for this repository only, with
+   **Actions: Read and write**.
+2. In Supabase's SQL editor run
+   `select vault.create_secret('<the token>', 'github_dispatch_token');`
+3. Run the poll workflow once by hand (Actions tab) so it creates the
+   `scan_requests` table and trigger; with no pending request it spends nothing.
+
+The workflow needs two repository secrets:
 
 - `ODDS_API_KEY`
 - `DATABASE_URL`: a Postgres URL. With Supabase use the **session pooler**

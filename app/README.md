@@ -6,7 +6,9 @@ backend poller finds, with push alerts for new ones.
 Screens:
 
 - **+EV Bets**: live bets sorted by EV, filters by sport, minimum EV and book,
-  refreshes every minute and on pull-down.
+  refreshes every minute and on pull-down (reading saved results only).
+- **Scan now** asks the backend for a fresh scan and shows the credits left
+  and what the scan can cost. It is the only thing that spends Odds API credits.
 - **Bet details**: odds vs fair odds, where the fair line came from, EV against
   the average of all books (a warning shows when they disagree), quarter-Kelly
   stake, and the exact Kalshi contract to buy.

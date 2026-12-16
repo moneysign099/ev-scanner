@@ -18,6 +18,8 @@ export function money(x: number): string {
 
 export function pick(e: EdgeRow): string {
   if (e.market === 'h2h') return `${e.outcome} ML`;
+  // Kalshi spreads, totals and props already carry the full pick, e.g. "Ja Morant 25+ points"
+  if (e.book === 'kalshi') return e.outcome;
   if (e.market === 'spreads' && e.point !== null) {
     return `${e.outcome} ${e.point > 0 ? '+' : ''}${e.point}`;
   }
@@ -53,4 +55,33 @@ export function ago(iso: string, now = Date.now()): string {
   if (mins < 60) return `${mins}m ago`;
   const h = Math.round(mins / 60);
   return h < 48 ? `${h}h ago` : `${Math.round(h / 24)}d ago`;
+}
+
+const MARKET_NAMES: Record<string, string> = {
+  h2h: 'Winner',
+  spreads: 'Spread',
+  totals: 'Total',
+};
+
+export function isProp(market: string): boolean {
+  return market.startsWith('player_');
+}
+
+export function marketName(market: string): string {
+  if (MARKET_NAMES[market]) return MARKET_NAMES[market];
+  const words = market.replace(/^player_/, '').replace(/_/g, ' ').replace('yds', 'yards');
+  return `Player ${words}`;
+}
+
+// Where the fair price came from, in words.
+export function fairSource(src: string): string {
+  const model = src.endsWith('+model');
+  const base = src.replace('+model', '');
+  const from = base === 'pinnacle' ? 'Pinnacle, vig removed' : `Average of ${base.replace(/\D/g, '')} books`;
+  return model ? `${from}, adjusted to Kalshi's line` : from;
+}
+
+// Odds API credits a scan can cost: 3 per sport, plus 1 per game with props.
+export function scanCost(sports: number, propsGames: number, propsMarkets = 1): number {
+  return 3 * sports + propsGames * propsMarkets;
 }
