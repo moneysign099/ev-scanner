@@ -52,7 +52,7 @@ export async function fetchStats(): Promise<{ clv: ClvSummary | null; lastRun: L
         id: 0,
         started_at: new Date().toISOString(),
         finished_at: null,
-        sports: 'nba,nfl,nhl',
+        sports: 'nba,nfl',
         credits_left: null,
         events: 49,
         kalshi_matched: 49,

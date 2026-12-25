@@ -11,7 +11,8 @@ export type Settings = {
 };
 
 const KEY = 'ev-scanner/settings';
-export const ALL_SPORTS = ['nba', 'nfl', 'nhl'];
+// The sports the app scans and shows (NBA and NFL only; past NHL results stay in My bets).
+export const ALL_SPORTS = ['nba', 'nfl'];
 export const DEFAULT_SETTINGS: Settings = {
   minEv: 0.02,
   books: null,
@@ -23,7 +24,10 @@ export const DEFAULT_SETTINGS: Settings = {
 
 export async function loadSettings(): Promise<Settings> {
   const raw = await AsyncStorage.getItem(KEY);
-  return raw ? { ...DEFAULT_SETTINGS, ...JSON.parse(raw) } : DEFAULT_SETTINGS;
+  if (!raw) return DEFAULT_SETTINGS;
+  const s: Settings = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+  const sports = s.scanSports.filter((x) => ALL_SPORTS.includes(x));
+  return { ...s, scanSports: sports.length ? sports : ALL_SPORTS };
 }
 
 export async function saveSettings(s: Settings): Promise<void> {

@@ -81,7 +81,7 @@ create table if not exists scan_requests (
     id {serial} primary key,
     requested_at {ts} not null default {now},
     status text not null default 'pending',   -- pending, running, done, skipped, error
-    sports text not null default 'nba,nfl,nhl',
+    sports text not null default 'nba,nfl',
     props_games integer not null default 0,
     props_markets integer not null default 1,
     started_at {ts},

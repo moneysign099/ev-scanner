@@ -20,10 +20,14 @@ log = logging.getLogger(__name__)
 
 CREDITS_PER_SPORT = 3
 
+# Sports the app scans (Andrew, 2026-12-25: NBA and NFL only). Others still work
+# from the command line with --sports.
+SCAN_SPORTS = ("nba", "nfl")
+
 
 @dataclass
 class ScanRequest:
-    sports: list[str] = field(default_factory=lambda: ["nba", "nfl", "nhl"])
+    sports: list[str] = field(default_factory=lambda: list(SCAN_SPORTS))
     horizon: timedelta = timedelta(hours=36)   # only games starting within this
     props_games: int = 0                       # how many upcoming games get props
     props_markets: int = 1                     # prop markets per game, by PROP_PRIORITY
