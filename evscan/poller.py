@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import calendar
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 
 from .kalshi import KalshiClient
 from .models import Edge
 from .oddsapi import OddsApiClient
-from .pipeline import SCAN_SPORTS, ScanRequest, active_sports, estimate_cost, run_scan
+from .pipeline import (SCAN_SPORTS, ScanRequest, end_of_day, estimate_cost, games_in_window,
+                       run_scan)
 from .scan import ScanConfig
 from .store import Store, edge_key
 
@@ -30,6 +31,7 @@ class PollConfig:
     reserve_credits: int = 20                  # never spend below this
     props_games: int = 0                       # player props for the next N games
     props_markets: int = 1                     # prop markets per game
+    whole_day: bool = False                    # every game left today (or tomorrow if none)
     send_push: bool = True
 
 
@@ -69,10 +71,19 @@ def poll_once(store: Store, odds: OddsApiClient, kalshi: KalshiClient, scan_cfg:
     """One scan, unless the budget says to wait (force skips that wait, never the reserve)."""
     now = now or datetime.now(timezone.utc)
     req = _request(cfg)
-    sports = active_sports(odds, req, now)                 # free call
+    if cfg.whole_day:
+        req = replace(req, horizon=end_of_day(now) - now)
+    counts = games_in_window(odds, req, now)               # free call
+    if cfg.whole_day and not any(counts.values()):         # today is over: do tomorrow
+        req = replace(req, horizon=end_of_day(now, 1) - now)
+        counts = games_in_window(odds, req, now)
+    if cfg.whole_day:
+        store.save_slate(counts, now)                      # for the app's cost preview
+    sports = [s for s, n in counts.items() if n]
     if not sports:
-        return _skip(store, now, "no games inside the horizon")
-    cost = estimate_cost(len(sports), req)
+        return _skip(store, now, "no games left today or tomorrow" if cfg.whole_day
+                     else "no games inside the horizon")
+    cost = estimate_cost(len(sports), req, sum(counts.values()))
     left = int(odds.requests_remaining) if odds.requests_remaining else None
     if left is not None and left - cost < cfg.reserve_credits:
         return _skip(store, now, f"credit reserve reached ({left} left, this scan needs ~{cost})")
@@ -134,7 +145,8 @@ def run_requests(store: Store, odds: OddsApiClient, kalshi: KalshiClient, scan_c
         sports = [s for s in newest["sports"] if s in SCAN_SPORTS] or base.sports
         cfg = PollConfig(sports=sports, horizon=base.horizon,
                          reserve_credits=base.reserve_credits, props_games=newest["props_games"],
-                         props_markets=newest["props_markets"], send_push=base.send_push)
+                         props_markets=newest["props_markets"], whole_day=bool(newest["day_scan"]),
+                         send_push=base.send_push)
         try:
             res = poll_once(store, odds, kalshi, scan_cfg, cfg, now=start, force=True)
         except Exception as exc:
@@ -160,3 +172,15 @@ def _skip(store: Store, now: datetime, why: str) -> PollResult:
     store.settle_closing_lines(now)
     log.info("skip: %s", why)
     return PollResult("skipped", why)
+
+
+def count_slate(store: Store, odds: OddsApiClient, now: datetime | None = None) -> dict[str, int]:
+    """Count today's games (tomorrow's once today's have started) so the app can
+    show what a whole-day scan costs before it runs. Free: /events only."""
+    now = now or datetime.now(timezone.utc)
+    req = ScanRequest(sports=list(SCAN_SPORTS), horizon=end_of_day(now) - now)
+    counts = games_in_window(odds, req, now)
+    if not any(counts.values()):
+        counts = games_in_window(odds, replace(req, horizon=end_of_day(now, 1) - now), now)
+    store.save_slate(counts, now)
+    return counts

@@ -6,7 +6,7 @@ export type Settings = {
   alerts: boolean;
   alertMinEv?: number; // threshold for push alerts
   scanSports: string[]; // what "Scan now" asks for
-  propsGames: number; // player props for the next N games (1 credit each)
+  props: boolean; // player props for every game in the scan (1 credit per game)
   propMinEv: number; // player props need at least this EV to show
 };
 
@@ -18,7 +18,7 @@ export const DEFAULT_SETTINGS: Settings = {
   books: null,
   alerts: false,
   scanSports: ALL_SPORTS,
-  propsGames: 0,
+  props: true,
   propMinEv: 0.05,
 };
 

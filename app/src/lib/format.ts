@@ -83,6 +83,7 @@ export function fairSource(src: string): string {
 
 // Odds API credits a scan can cost: 3 per sport, plus 1 per game with props.
 export function scanCost(sports: number, propsGames: number, propsMarkets = 1): number {
+  // 3 credits per sport with games, plus 1 per prop market per game
   return 3 * sports + propsGames * propsMarkets;
 }
 

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { fetchScanRequest, fetchScanState, requestScan } from '@/lib/api';
+import { fetchScanRequest, fetchScanState, fetchSlate, requestScan } from '@/lib/api';
 import { ago, scanCost } from '@/lib/format';
 import { ALL_SPORTS, type Settings } from '@/lib/settings';
 import { useTheme } from '@/lib/theme';
@@ -9,7 +9,6 @@ import type { ScanRequestRow } from '@/lib/types';
 
 const POLL_MS = 4000;
 const GIVE_UP_MS = 10 * 60_000; // GitHub usually starts the scan within a minute
-const MAX_PROPS_GAMES = 5;
 
 type Props = {
   settings: Settings;
@@ -25,8 +24,14 @@ export function ScanPanel({ settings, onChange, onScanned }: Props) {
   const [error, setError] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const [slate, setSlate] = useState<Record<string, number> | null>(null);
+
   const busy = req?.status === 'pending' || req?.status === 'running';
-  const cost = scanCost(settings.scanSports.length, settings.propsGames);
+  // what a whole-day scan costs: game lines per sport with games, plus props per game
+  const known = slate !== null && settings.scanSports.every((s) => s in slate);
+  const games = known ? settings.scanSports.reduce((n, s) => n + (slate[s] ?? 0), 0) : null;
+  const withGames = known ? settings.scanSports.filter((s) => (slate[s] ?? 0) > 0).length : settings.scanSports.length;
+  const cost = scanCost(withGames, settings.props ? (games ?? 0) : 0);
   const tooFew = creditsLeft !== null && creditsLeft - cost < 20;
 
   const follow = useCallback(
@@ -46,6 +51,7 @@ export function ScanPanel({ settings, onChange, onScanned }: Props) {
           } else {
             if (next.credits_left != null) setCreditsLeft(next.credits_left);
             if (next.status === 'done') onScanned();
+            fetchSlate().then(({ games: g, countedAt }) => setSlate(countedAt ? g : null)).catch(() => {});
           }
         } catch (e) {
           setError(e instanceof Error ? e.message : String(e));
@@ -58,6 +64,9 @@ export function ScanPanel({ settings, onChange, onScanned }: Props) {
 
   // Show the balance, and pick up a scan that was already running.
   useEffect(() => {
+    fetchSlate()
+      .then(({ games: g, countedAt }) => setSlate(countedAt ? g : null))
+      .catch(() => setSlate(null));
     fetchScanState()
       .then(({ latest, creditsLeft: left }) => {
         setCreditsLeft(left);
@@ -75,7 +84,7 @@ export function ScanPanel({ settings, onChange, onScanned }: Props) {
   const scan = async () => {
     setError(null);
     try {
-      const r = await requestScan(settings.scanSports, settings.propsGames);
+      const r = await requestScan(settings.scanSports, settings.props);
       setReq(r);
       if (r.status === 'error') return;
       follow(r);
@@ -89,8 +98,6 @@ export function ScanPanel({ settings, onChange, onScanned }: Props) {
     const next = on ? settings.scanSports.filter((x) => x !== s) : [...settings.scanSports, s];
     if (next.length) onChange({ ...settings, scanSports: ALL_SPORTS.filter((x) => next.includes(x)) });
   };
-  const setProps = (n: number) =>
-    onChange({ ...settings, propsGames: Math.max(0, Math.min(MAX_PROPS_GAMES, n)) });
 
   return (
     <View style={[styles.box, { backgroundColor: t.card, borderColor: t.border }]}>
@@ -123,15 +130,29 @@ export function ScanPanel({ settings, onChange, onScanned }: Props) {
         </View>
       </View>
 
-      <View style={styles.row}>
-        <Text style={{ color: t.text, flex: 1 }}>
-          Player points for the next{' '}
-          <Text style={{ fontWeight: '700' }}>{settings.propsGames}</Text>{' '}
-          {settings.propsGames === 1 ? 'game' : 'games'}
-        </Text>
-        <Stepper label="−" onPress={() => setProps(settings.propsGames - 1)} disabled={busy || settings.propsGames === 0} />
-        <Stepper label="+" onPress={() => setProps(settings.propsGames + 1)} disabled={busy || settings.propsGames === MAX_PROPS_GAMES} />
-      </View>
+      <Text style={{ color: t.text }}>
+        Scans every game left today
+        {games !== null ? ` (${games} ${games === 1 ? 'game' : 'games'})` : ''}, or tomorrow&apos;s once
+        today&apos;s have started.
+      </Text>
+
+      <Pressable
+        onPress={() => onChange({ ...settings, props: !settings.props })}
+        disabled={busy}
+        accessibilityRole="switch"
+        accessibilityState={{ checked: settings.props }}
+        style={styles.row}
+      >
+        <View style={{ flex: 1 }}>
+          <Text style={{ color: t.text }}>Player props for every game</Text>
+          <Text style={{ color: t.muted, fontSize: 12 }}>
+            NBA: points. NFL: passing yards. 1 credit per game.
+          </Text>
+        </View>
+        <View style={[styles.toggle, { backgroundColor: settings.props ? t.accent : t.chip }]}>
+          <View style={[styles.knob, { alignSelf: settings.props ? 'flex-end' : 'flex-start' }]} />
+        </View>
+      </Pressable>
 
       <Pressable
         onPress={scan}
@@ -148,14 +169,16 @@ export function ScanPanel({ settings, onChange, onScanned }: Props) {
             ? req?.status === 'running'
               ? 'Scanning…'
               : 'Starting scan…'
-            : `Scan now · up to ${cost} credits`}
+            : known
+              ? `Scan now · about ${cost} credits`
+              : `Scan now · ${3 * settings.scanSports.length} credits${settings.props ? ' + 1 per game' : ''}`}
         </Text>
       </Pressable>
 
       <Text style={{ color: t.muted, fontSize: 12 }}>
         {tooFew
           ? 'Not enough credits left this month (20 are kept in reserve).'
-          : 'Sports with no games in the next 36 hours cost nothing. Nothing is spent until you tap.'}
+          : 'A sport with no games costs nothing. Nothing is spent until you tap.'}
       </Text>
       {req && !busy ? <ResultLine req={req} /> : null}
       {error ? <Text style={{ color: t.warn, fontSize: 13 }}>{error}</Text> : null}
@@ -180,28 +203,14 @@ function ResultLine({ req }: { req: ScanRequestRow }) {
   );
 }
 
-function Stepper({ label, onPress, disabled }: { label: string; onPress: () => void; disabled: boolean }) {
-  const t = useTheme();
-  return (
-    <Pressable
-      onPress={onPress}
-      disabled={disabled}
-      accessibilityRole="button"
-      accessibilityLabel={label === '+' ? 'More games' : 'Fewer games'}
-      style={[styles.stepper, { backgroundColor: t.chip, opacity: disabled ? 0.4 : 1 }]}
-    >
-      <Text style={{ color: t.text, fontSize: 18, fontWeight: '700' }}>{label}</Text>
-    </Pressable>
-  );
-}
-
 const styles = StyleSheet.create({
   box: { borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, padding: 14, gap: 10 },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   title: { fontSize: 17, fontWeight: '700' },
   chips: { flexDirection: 'row', gap: 8 },
   chip: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 16 },
-  stepper: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
+  toggle: { width: 46, height: 28, borderRadius: 14, padding: 3, justifyContent: 'center' },
+  knob: { width: 22, height: 22, borderRadius: 11, backgroundColor: '#fff' },
   button: {
     flexDirection: 'row',
     gap: 8,

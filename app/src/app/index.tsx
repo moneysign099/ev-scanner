@@ -11,7 +11,6 @@ import { useTheme } from '@/lib/theme';
 import type { EdgeRow } from '@/lib/types';
 
 const MIN_EV_STEPS = [0.01, 0.02, 0.03, 0.05];
-const BEST_OF_REST = 10;
 const REFRESH_MS = 60_000; // reads saved results only; never spends odds credits
 const KINDS = [
   { key: 'all', label: 'All bets' },
@@ -71,9 +70,10 @@ export default function EdgesScreen() {
   // player props are the least certain prices, so they need a bigger edge
   const clears = (e: EdgeRow) =>
     e.tier !== 'best' && e.ev >= (isProp(e.market) ? Math.max(settings.minEv, settings.propMinEv) : settings.minEv);
-  const shown = inFilters.filter(clears);
-  // the model's strongest picks below the bar, so a scan never comes back empty
-  const rest = inFilters.filter((e) => !clears(e)).slice(0, BEST_OF_REST);
+  // one ranked list, strongest to weakest: bets that clear the bar plus the
+  // model's strongest picks below it (labelled), so a scan never comes back empty
+  const ranked = inFilters;
+  const clearing = ranked.filter(clears).length;
   // filters that differ from the defaults (all sports, all bets, 2%+)
   const active = (sport ? 1 : 0) + (kind !== 'all' ? 1 : 0) + (settings.minEv !== DEFAULT_SETTINGS.minEv ? 1 : 0);
   const lastSeen = edges.reduce<string | null>(
@@ -98,9 +98,9 @@ export default function EdgesScreen() {
         }}
       />
       <FlatList
-        data={shown}
+        data={ranked}
         keyExtractor={(e) => e.edge_key}
-        renderItem={({ item }) => <EdgeCard edge={item} />}
+        renderItem={({ item, index }) => <EdgeCard edge={item} rank={index + 1} below={!clears(item)} />}
         ItemSeparatorComponent={() => <View style={styles.sep} />}
         contentContainerStyle={styles.list}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={load} />}
@@ -116,9 +116,15 @@ export default function EdgesScreen() {
             ) : null}
             <ScanPanel settings={settings} onChange={update} onScanned={load} />
             <Text style={{ color: t.muted }}>
-              {shown.length} {shown.length === 1 ? 'bet clears' : 'bets clear'} your bar · props need {Math.round(settings.propMinEv * 100)}%+
+              {ranked.length} {ranked.length === 1 ? 'bet' : 'bets'} ranked strongest to weakest · {clearing} clear
+              your {Math.round(settings.minEv * 100)}% bar (props {Math.round(Math.max(settings.minEv, settings.propMinEv) * 100)}%)
               {lastSeen ? ` · scanned ${ago(lastSeen)}` : ''}
             </Text>
+            {ranked.length ? (
+              <Text style={{ color: t.muted, fontSize: 12 }}>
+                Green EV clears your bar. Grey is below it. Red means negative EV: the price is worse than fair.
+              </Text>
+            ) : null}
             <View style={styles.filterRow}>
               <Pressable
                 onPress={() => setFiltersOpen((o) => !o)}
@@ -174,30 +180,13 @@ export default function EdgesScreen() {
             ) : null}
           </View>
         }
-        ListFooterComponent={
+        ListEmptyComponent={
           loading ? undefined : (
-            <View style={styles.rest}>
-              {rest.length ? (
-                <>
-                  <Text style={[styles.restTitle, { color: t.text }]}>
-                    {shown.length ? 'Best of the rest' : 'Strongest picks (none clear your bar)'}
-                  </Text>
-                  <Text style={{ color: t.muted, fontSize: 13 }}>
-                    The model&apos;s best-priced bets below your {Math.round(settings.minEv * 100)}% bar. Their EV is
-                    shown as is, so a negative number means the price is worse than fair.
-                  </Text>
-                  {rest.map((e) => (
-                    <EdgeCard key={e.edge_key} edge={e} below />
-                  ))}
-                </>
-              ) : !shown.length ? (
-                <Text style={[styles.empty, { color: t.muted }]}>
-                  {edges.length
-                    ? 'No bets match these filters.'
-                    : 'The last scan found no NBA or NFL games in the next 36 hours that both Kalshi and Pinnacle price. Tap Scan now closer to game time.'}
-                </Text>
-              ) : null}
-            </View>
+            <Text style={[styles.empty, { color: t.muted }]}>
+              {edges.length
+                ? 'No bets match these filters.'
+                : "The last scan found no NBA or NFL games that both Kalshi and Pinnacle price. Tap Scan now to check today's games."}
+            </Text>
           )
         }
       />
@@ -233,6 +222,4 @@ const styles = StyleSheet.create({
   chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16 },
   divider: { width: 1, height: 20, marginHorizontal: 4 },
   empty: { textAlign: 'center', marginTop: 40 },
-  rest: { gap: 10, marginTop: 16 },
-  restTitle: { fontSize: 17, fontWeight: '700' },
 });

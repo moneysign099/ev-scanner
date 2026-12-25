@@ -57,6 +57,7 @@ export type ScanRequestRow = {
   sports: string;
   props_games: number;
   props_markets: number;
+  day_scan?: number | boolean;
   finished_at: string | null;
   note: string | null;
   credits_used: number | null;
