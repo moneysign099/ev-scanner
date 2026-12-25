@@ -211,8 +211,9 @@ def cmd_run_requests(args) -> int:
     results = run_requests(store, odds, KalshiClient(), scan_cfg, cfg)
     if not results:
         print("No pending scan requests.")
-    from .bets import settle_bets
-    print(f"{settle_bets(store, KalshiClient())} bets settled")
+    from .bets import settle_bets, settle_edges
+    k = KalshiClient()
+    print(f"{settle_bets(store, k)} bets and {settle_edges(store, k)} flagged bets settled")
     for res in results:
         _print_result(res, args.tz)
     return 0
@@ -223,7 +224,10 @@ def cmd_settle(args) -> int:
     from .bets import settle_bets
     store = open_store(args)
     now = datetime.now(timezone.utc)
-    print(f"{store.settle_closing_lines(now)} closing lines, {settle_bets(store, KalshiClient(), now)} bets settled")
+    from .bets import settle_edges
+    k = KalshiClient()
+    print(f"{store.settle_closing_lines(now)} closing lines, {settle_bets(store, k, now)} bets and "
+          f"{settle_edges(store, k, now)} flagged bets settled")
     return 0
 
 

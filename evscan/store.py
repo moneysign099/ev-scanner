@@ -296,13 +296,28 @@ class Store:
     def close(self):
         self.conn.close()
 
+    # Columns added after a table was first created: (table, column, type key).
+    MIGRATIONS = [
+        ("edges", "result", "text"),          # won, lost, void: how a flagged bet turned out
+        ("edges", "units", "{real}"),         # profit of a flat 1-unit stake at the flagged price
+        ("edges", "settled_at", "{ts}"),
+    ]
+
     def init_schema(self):
-        ddl = SCHEMA.format(**(PG_TYPES if self.is_pg else SQLITE_TYPES))
+        types = PG_TYPES if self.is_pg else SQLITE_TYPES
+        ddl = SCHEMA.format(**types)
         if self.is_pg:
             self.conn.execute(ddl)
-            self.conn.execute(APP_SQL)
         else:
             self.conn.executescript(ddl)
+        for table, col, typ in self.MIGRATIONS:
+            typ = typ.format(**types)
+            if self.is_pg:
+                self.conn.execute(f"alter table {table} add column if not exists {col} {typ}")
+            elif col not in {r[1] for r in self.conn.execute(f"pragma table_info({table})")}:
+                self.conn.execute(f"alter table {table} add column {col} {typ}")
+        if self.is_pg:
+            self.conn.execute(APP_SQL)
         self.commit()
 
     # -- runs -------------------------------------------------------------
@@ -394,6 +409,16 @@ class Store:
         cur = self.execute("select * from bets where id = ?", (bet_id,))
         row = cur.fetchone()
         return dict(zip([d[0] for d in cur.description], row)) if row else None
+
+    def unsettled_edges(self, now: datetime) -> list[tuple[str, str, str, float]]:
+        """(edge_key, kalshi_ticker, side, decimal_odds) of flagged Kalshi bets whose game started."""
+        return self.execute("""select edge_key, kalshi_ticker, kalshi_side, decimal_odds from edges
+                               where book = 'kalshi' and result is null and kalshi_ticker is not null
+                                 and commence_time <= ?""", (now,)).fetchall()
+
+    def settle_edge(self, key: str, result: str, units: float, at: datetime):
+        self.execute("update edges set result = ?, units = ?, settled_at = ? where edge_key = ?",
+                     (result, units, at, key))
 
     # -- edges ------------------------------------------------------------
     def upsert_edges(self, run_id: int, edges: list[Edge], seen_at: datetime):

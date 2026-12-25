@@ -220,3 +220,25 @@ export async function deleteBet(id: number): Promise<void> {
   const { error } = await supabase.from('bets').delete().eq('id', id);
   if (error) throw new Error(error.message);
 }
+
+// Every flagged bet that has settled, placed or not: the model's track record.
+export async function fetchModelRecord(): Promise<EdgeRow[]> {
+  if (!supabase) {
+    // sample: grade the demo's Kalshi bets alternately
+    return demoEdges()
+      .filter((e) => e.book === 'kalshi')
+      .map((e, i) => ({
+        ...e,
+        result: i % 2 ? ('lost' as const) : ('won' as const),
+        units: i % 2 ? -1 : e.decimal_odds - 1,
+      }));
+  }
+  const { data, error } = await supabase
+    .from('edges')
+    .select('*')
+    .not('result', 'is', null)
+    .order('commence_time', { ascending: false })
+    .limit(1000);
+  if (error) throw new Error(error.message);
+  return (data ?? []) as EdgeRow[];
+}

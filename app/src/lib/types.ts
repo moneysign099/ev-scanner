@@ -24,6 +24,9 @@ export type EdgeRow = {
   kalshi_side: 'yes' | 'no' | null;
   kalshi_price: number | null;
   kalshi_size: number | null;
+  result?: 'won' | 'lost' | 'void' | null; // how the flagged bet turned out
+  units?: number | null; // profit of a flat 1-unit stake
+  settled_at?: string | null;
 };
 
 export type ClvSummary = {

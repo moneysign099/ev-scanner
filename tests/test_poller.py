@@ -290,3 +290,26 @@ def test_bets_settle_from_kalshi_with_fee_and_clv(store):
     assert store.bet(lost)["result"] == "lost" and store.bet(lost)["pnl"] == pytest.approx(-4.17)
     assert store.bet(later)["result"] == "pending"
     assert bet_pnl("no", "void", 0.5, 10, 0.2) == 0
+
+
+def test_every_flagged_bet_gets_a_result(store):
+    from evscan.bets import settle_edges
+    odds = FakeOdds(100_000)
+    res = poll_once(store, odds, FakeKalshi(), scan_cfg(),
+                    PollConfig(sports=SPORTS, horizon=timedelta(days=14)), now=SNAP, force=True)
+    kal = [e for e in res.edges if e.quote.book == "kalshi"]
+    first = min(e.quote.commence_time for e in kal)
+    started = [e for e in kal if e.quote.commence_time <= first]
+    win = started[0].quote
+    markets = {e.quote.kalshi_ticker: {"status": "finalized", "result": "no" if e.quote.kalshi_side == "yes" else "yes"}
+               for e in started}
+    markets[win.kalshi_ticker] = {"status": "finalized", "result": win.kalshi_side}
+    n = settle_edges(store, FakeMarkets(markets), now=first + timedelta(minutes=1))
+    assert n == len(started)
+    rows = dict(store.execute("select edge_key, units from edges where result is not null").fetchall())
+    from evscan.store import edge_key
+    assert rows[edge_key(started[0])] == pytest.approx(win.decimal - 1, abs=1e-4)
+    assert all(v == -1.0 for k, v in rows.items() if k != edge_key(started[0]) and
+               markets[next(e.quote.kalshi_ticker for e in started if edge_key(e) == k)]["result"] != win.kalshi_side)
+    # games not started yet stay open, and a second run settles nothing new
+    assert settle_edges(store, FakeMarkets(markets), now=first + timedelta(minutes=2)) == 0
