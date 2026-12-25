@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from .kalshi import KalshiClient
 from .models import Edge
 from .oddsapi import OddsApiClient
-from .pipeline import ScanRequest, active_sports, estimate_cost, run_scan
+from .pipeline import SCAN_SPORTS, ScanRequest, active_sports, estimate_cost, run_scan
 from .scan import ScanConfig
 from .store import Store, edge_key
 
@@ -24,7 +24,7 @@ log = logging.getLogger(__name__)
 
 @dataclass
 class PollConfig:
-    sports: list[str] = field(default_factory=lambda: ["nba", "nfl", "nhl"])
+    sports: list[str] = field(default_factory=lambda: list(SCAN_SPORTS))
     horizon: timedelta = timedelta(hours=36)   # only games starting this soon
     min_interval: timedelta = timedelta(minutes=5)
     reserve_credits: int = 20                  # never spend below this
@@ -129,7 +129,9 @@ def run_requests(store: Store, odds: OddsApiClient, kalshi: KalshiClient, scan_c
         newest, ids = pending[-1], [r["id"] for r in pending]
         start = now or datetime.now(timezone.utc)
         store.mark_requests(ids, "running", started_at=start)
-        cfg = PollConfig(sports=newest["sports"] or base.sports, horizon=base.horizon,
+        # the app only scans SCAN_SPORTS, whatever an older app version asks for
+        sports = [s for s in newest["sports"] if s in SCAN_SPORTS] or base.sports
+        cfg = PollConfig(sports=sports, horizon=base.horizon,
                          reserve_credits=base.reserve_credits, props_games=newest["props_games"],
                          props_markets=newest["props_markets"], send_push=base.send_push)
         try:

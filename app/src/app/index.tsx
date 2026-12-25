@@ -6,7 +6,7 @@ import { EdgeCard } from '@/components/EdgeCard';
 import { ScanPanel } from '@/components/ScanPanel';
 import { fetchLiveEdges, isDemo } from '@/lib/api';
 import { ago, isProp } from '@/lib/format';
-import { DEFAULT_SETTINGS, loadSettings, saveSettings, type Settings } from '@/lib/settings';
+import { ALL_SPORTS, DEFAULT_SETTINGS, loadSettings, saveSettings, type Settings } from '@/lib/settings';
 import { useTheme } from '@/lib/theme';
 import type { EdgeRow } from '@/lib/types';
 
@@ -38,7 +38,7 @@ export default function EdgesScreen() {
 
   const load = useCallback(async () => {
     try {
-      setEdges(await fetchLiveEdges());
+      setEdges((await fetchLiveEdges()).filter((e) => ALL_SPORTS.includes(e.sport)));
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));

@@ -149,11 +149,12 @@ def test_app_request_runs_one_scan_and_records_credits(store):
     assert odds.calls == 0                       # nothing asked for, nothing spent
 
     first = store.add_request(["nba"], props_games=1, props_markets=1)
-    second = store.add_request(["nba", "nhl"], props_games=1, props_markets=2)
+    second = store.add_request(["nba", "nhl", "nfl"], props_games=1, props_markets=2)
     [res] = run_requests(store, odds, FakeKalshi(), scan_cfg(), base, now=SNAP)
     assert res.status == "ok"
-    # both requests answered by one scan with the newest settings: 2 sports, then props for
-    # 1 game; only points is listed on Kalshi for it, so 1 market is bought, not 2
+    # both requests answered by one scan with the newest settings: NHL is dropped (the app
+    # scans NBA and NFL only), then props for 1 game; only points is listed on Kalshi
+    # for it, so 1 market is bought, not 2
     assert odds.calls == 2 and len(odds.prop_calls) == 1 and odds.prop_calls[0][1][0] == "player_points"
     for rid in (first, second):
         r = store.request(rid)

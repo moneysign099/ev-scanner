@@ -271,8 +271,8 @@ def main(argv: list[str] | None = None) -> int:
     sub = p.add_subparsers(dest="cmd")
 
     s = sub.add_parser("scan", parents=[common], help="scan for +EV bets (default)")
-    s.add_argument("--sports", default="nba,nfl,nhl",
-                   help=f"comma list of {','.join(SPORTS)} (default nba,nfl,nhl)")
+    s.add_argument("--sports", default="nba,nfl",
+                   help=f"comma list of {','.join(SPORTS)} (default nba,nfl)")
     s.add_argument("--markets", default="h2h,spreads,totals")
     s.add_argument("--regions", default="us,us2,eu",
                    help="Odds API regions, used with --books all (eu carries Pinnacle)")
@@ -303,7 +303,7 @@ def main(argv: list[str] | None = None) -> int:
 
     def poll_args(sp, scan_opts=True):
         sp.add_argument("--db", help="database URL or SQLite path (default $DATABASE_URL or evscan.db)")
-        sp.add_argument("--sports", default="nba,nfl,nhl")
+        sp.add_argument("--sports", default="nba,nfl")
         if scan_opts:
             sp.add_argument("--min-edge", type=float, default=2.0)
             sp.add_argument("--bankroll", type=float, default=1000.0)
