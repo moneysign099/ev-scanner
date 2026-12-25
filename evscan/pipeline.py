@@ -107,7 +107,7 @@ def run_scan(odds: OddsApiClient, kalshi: KalshiClient, cfg: ScanConfig, req: Sc
 
     fair: list[FairLine] = []
     edges = find_edges(events, cfg, now=now, fair_out=fair)          # Kalshi game winners
-    priced = price_rungs(rungs, suffix_to_event, cfg.devig)
+    priced = price_rungs(rungs, suffix_to_event, cfg.devig, allow_consensus=cfg.allow_consensus)
     edges += find_ladder_edges(priced, cfg, now=now, fair_out=fair)  # spreads, totals, props
     edges.sort(key=lambda e: e.ev, reverse=True)
 

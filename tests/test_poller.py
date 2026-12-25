@@ -63,14 +63,19 @@ class FakeKalshi:
         if sport != "nba":
             return []
         events = parse_events(json.loads((LIVE / "odds_nba.json").read_text()), "nba")
-        game = next(iter(match_games(kalshi_games("nba"), events).values()))[0]
+        event_id, (game, _) = next(iter(match_games(kalshi_games("nba"), events).items()))
         suffix = game.event_ticker.split("-", 1)[1]
+        ev = next(e for e in events if e.event_id == event_id)
+        line = next(q.point for q in ev.quotes if q.market == "totals" and q.book == "pinnacle")
 
         def m(series, strike, sub):
             return {"ticker": f"{series}-{suffix}-{strike}", "event_ticker": f"{series}-{suffix}",
                     "floor_strike": strike, "strike_type": "greater", "yes_sub_title": sub,
                     "yes_ask_dollars": "0.50", "no_ask_dollars": "0.52"}
-        return (parse_rungs([m("KXNBATOTAL", 230.5, "Over 230.5 points")], "nba", "KXNBATOTAL")
+        # an over 1 point above Pinnacle's total, cheap enough to be an edge
+        return (parse_rungs([{**m("KXNBATOTAL", line + 1, f"Over {line + 1} points"),
+                              "yes_ask_dollars": "0.42", "no_ask_dollars": "0.60"}],
+                            "nba", "KXNBATOTAL")
                 + parse_rungs([m("KXNBAPTS", 24.5, "Some Player: 25+")], "nba", "KXNBAPTS"))
 
 
@@ -95,7 +100,8 @@ def store(request, tmp_path):
 
 
 def scan_cfg():
-    return ScanConfig(min_edge=0.01, target_books=None)   # loose, so the fixture yields edges
+    # loose, so the fixture yields edges
+    return ScanConfig(min_edge=0.01, target_books=None, allow_consensus=True)
 
 
 def test_poll_stores_edges_then_respects_budget(store):

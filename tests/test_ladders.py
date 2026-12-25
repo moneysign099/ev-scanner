@@ -30,9 +30,10 @@ def test_further_strikes_are_less_likely():
 
 
 def test_max_gap_limits():
-    assert max_gap("spread", "nba") == pytest.approx(0.35 * 12.5)
-    assert max_gap("prop", "nba", "points", 24.5) == pytest.approx(6.125)
-    assert max_gap("prop", "nba", "threes", 2.5) == 1.5
+    # about 1 point from the book's line, 5% for yardage props
+    assert max_gap("spread", "nba") == 1.0 and max_gap("total", "nfl") == 1.0
+    assert max_gap("prop", "nba", "points", 24.5) == 1.0
+    assert max_gap("prop", "nfl", "pass_yds", 250.5) == pytest.approx(12.525)
 
 
 # ------------------------------------------------------------------ fixtures
@@ -87,23 +88,30 @@ def test_parse_rungs():
     assert player_key("Jaren Jackson Jr.") == player_key("Jaren Jackson")
 
 
-def test_price_rungs_names_picks_and_skips_unpriceable():
+def test_pinnacle_only_by_default():
     priced = price_rungs(rungs(), {SUFFIX: event()})
+    # Ja Morant only has DraftKings and FanDuel lines, so no price without Pinnacle
+    assert not any("Ja Morant" in pq.quote.outcome for pq in priced)
+    assert all(pq.source == "pinnacle" for pq in priced)
+
+
+def test_price_rungs_names_picks_and_skips_unpriceable():
+    priced = price_rungs(rungs(), {SUFFIX: event()}, allow_consensus=True)
     picks = {pq.quote.outcome: pq for pq in priced}
     # exact lines use the book's devigged probability
     assert picks["Memphis Grizzlies -3.5"].exact and picks["Memphis Grizzlies -3.5"].source == "pinnacle"
     assert picks["Memphis Grizzlies -3.5"].fair_prob == pytest.approx(0.5, abs=1e-9)
     assert "Miami Heat +3.5" in picks and "Under 225.5" in picks
     assert picks["Ja Morant 25+ points"].source == "consensus(2)"
-    assert not picks["Ja Morant 30+ points"].exact
-    # 20.5 is too far from the -3.5 line; Bane has no book line
-    assert not any("20.5" in o for o in picks)
+    # 30+ is 5 points from the book's 24.5, 6.5 is 3 from -3.5: too far to price
+    assert "Ja Morant 30+ points" not in picks
+    assert not any("6.5" in o or "20.5" in o for o in picks)
     assert not any("Desmond Bane" in o for o in picks)
     assert all(pq.quote.book == "kalshi" and pq.quote.kalshi_ticker for pq in priced)
 
 
 def test_ladder_edges_include_kalshi_fee():
-    priced = price_rungs(rungs(), {SUFFIX: event()})
+    priced = price_rungs(rungs(), {SUFFIX: event()}, allow_consensus=True)
     edges = find_ladder_edges(priced, ScanConfig(min_edge=0.0), now=NOW)
     by = {e.quote.outcome: e for e in edges}
     # 50c on a fair 50% is negative after the fee, so it is not an edge

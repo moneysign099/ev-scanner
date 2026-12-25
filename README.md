@@ -1,16 +1,18 @@
 # ev-scanner
 
 Finds +EV bets on Kalshi: game winners, spreads, totals and player props. Each
-Kalshi contract is priced from sportsbook lines (Pinnacle with the vig removed,
-or the average of several books), and the sportsbooks are only a reference for
-the fair price. Kalshi's taker fee is included in every EV.
+Kalshi contract is priced from Pinnacle's line with the vig removed (the
+average of other books is available with `--consensus`, off by default after it
+lost in early results), and the sportsbooks are only a reference for the fair
+price. Kalshi's taker fee is included in every EV.
 
 Kalshi lists ladders ("Over 226.5", "wins by over 8.5", "Ja Morant: 25+") while
 books quote one main line, so `evscan/model.py` fits a distribution to the
 book's line (normal for NBA/NFL margins and totals, Poisson for NHL goals,
 negative binomial for player stats) and reads off Kalshi's strike. A strike
 that a book quotes exactly uses the book's price as is; others are marked
-`+model`, and strikes too far from the book's line are skipped.
+`+model`, and strikes more than about 1 point from the book's line (5% for
+yardage props) are skipped.
 
 Three parts:
 
