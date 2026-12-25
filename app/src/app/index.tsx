@@ -65,7 +65,11 @@ export default function EdgesScreen() {
   const sports = useMemo(() => [...new Set(edges.map((e) => e.sport))].sort(), [edges]);
   const shown = edges.filter(
     (e) =>
-      e.book === 'kalshi' && e.ev >= settings.minEv && (!sport || e.sport === sport) && matchesKind(e.market, kind),
+      e.book === 'kalshi' &&
+      // player props are the least certain prices, so they need a bigger edge
+      e.ev >= (isProp(e.market) ? Math.max(settings.minEv, settings.propMinEv) : settings.minEv) &&
+      (!sport || e.sport === sport) &&
+      matchesKind(e.market, kind),
   );
   const lastSeen = edges.reduce<string | null>(
     (m, e) => (m === null || e.last_seen_at > m ? e.last_seen_at : m),
@@ -76,9 +80,14 @@ export default function EdgesScreen() {
     <>
       <Stack.Screen
         options={{
+          headerLeft: () => (
+            <Link href="/bets" style={{ color: t.accent, fontSize: 16 }}>
+              My bets
+            </Link>
+          ),
           headerRight: () => (
             <Link href="/settings" style={{ color: t.accent, fontSize: 16 }}>
-              Alerts
+              Settings
             </Link>
           ),
         }}
@@ -102,7 +111,7 @@ export default function EdgesScreen() {
             ) : null}
             <ScanPanel settings={settings} onChange={update} onScanned={load} />
             <Text style={{ color: t.muted }}>
-              {shown.length} of {edges.length} bets
+              {shown.length} of {edges.length} bets · props need {Math.round(settings.propMinEv * 100)}%+
               {lastSeen ? ` · scanned ${ago(lastSeen)}` : ''}
             </Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>

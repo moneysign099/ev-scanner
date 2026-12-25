@@ -9,6 +9,7 @@ import { useTheme } from '@/lib/theme';
 import type { ClvSummary, LastRun } from '@/lib/types';
 
 const ALERT_STEPS = [0.02, 0.03, 0.05];
+const PROP_STEPS = [0.03, 0.05, 0.07, 0.1];
 
 export default function SettingsScreen() {
   const t = useTheme();
@@ -51,6 +52,33 @@ export default function SettingsScreen() {
 
   return (
     <ScrollView contentContainerStyle={styles.pad}>
+      <Text style={[styles.h, { color: t.text }]}>Player props</Text>
+      <View style={[styles.box, { backgroundColor: t.card, borderColor: t.border }]}>
+        <Text style={{ color: t.muted }}>
+          Props are priced less precisely than game lines, so only show them at this EV or more:
+        </Text>
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          {PROP_STEPS.map((v) => {
+            const on = settings.propMinEv === v;
+            return (
+              <Pressable
+                key={v}
+                onPress={() => {
+                  const next = { ...settings, propMinEv: v };
+                  setSettings(next);
+                  saveSettings(next);
+                }}
+                accessibilityRole="button"
+                accessibilityState={{ selected: on }}
+                style={{ paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16, backgroundColor: on ? t.accent : t.chip }}
+              >
+                <Text style={{ color: on ? '#fff' : t.text, fontWeight: '600' }}>{Math.round(v * 100)}%+</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+
       <Text style={[styles.h, { color: t.text }]}>Push alerts</Text>
       <View style={[styles.box, { backgroundColor: t.card, borderColor: t.border }]}>
         <View style={styles.kv}>

@@ -211,8 +211,19 @@ def cmd_run_requests(args) -> int:
     results = run_requests(store, odds, KalshiClient(), scan_cfg, cfg)
     if not results:
         print("No pending scan requests.")
+    from .bets import settle_bets
+    print(f"{settle_bets(store, KalshiClient())} bets settled")
     for res in results:
         _print_result(res, args.tz)
+    return 0
+
+
+def cmd_settle(args) -> int:
+    """Settle logged bets from Kalshi results. Free: no Odds API calls."""
+    from .bets import settle_bets
+    store = open_store(args)
+    now = datetime.now(timezone.utc)
+    print(f"{store.settle_closing_lines(now)} closing lines, {settle_bets(store, KalshiClient(), now)} bets settled")
     return 0
 
 
@@ -312,6 +323,10 @@ def main(argv: list[str] | None = None) -> int:
     poll_args(rr)
     rr.set_defaults(func=cmd_run_requests)
 
+    st = sub.add_parser("settle", parents=[common], help="settle logged bets from Kalshi (free)")
+    st.add_argument("--db")
+    st.set_defaults(func=cmd_settle)
+
     rq = sub.add_parser("request", parents=[common], help="queue a scan request, as the app does")
     poll_args(rq, scan_opts=False)
     rq.set_defaults(func=cmd_request)
@@ -325,7 +340,7 @@ def main(argv: list[str] | None = None) -> int:
     k.set_defaults(func=cmd_kalshi_series)
 
     argv = sys.argv[1:] if argv is None else argv
-    if not argv or argv[0] not in ("scan", "poll", "run-requests", "request", "report", "kalshi-series",
+    if not argv or argv[0] not in ("scan", "poll", "run-requests", "request", "settle", "report", "kalshi-series",
                                      "-h", "--help"):
         argv = ["scan", *argv]
     args = p.parse_args(argv)

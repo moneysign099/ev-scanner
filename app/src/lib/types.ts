@@ -59,3 +59,33 @@ export type ScanRequestRow = {
   credits_left: number | null;
   edges: number | null;
 };
+
+// Rows of `bets`: bets you placed on Kalshi, logged from the app.
+export type BetResult = 'pending' | 'won' | 'lost' | 'void';
+
+export type BetRow = {
+  id: number;
+  created_at: string;
+  edge_key: string | null;
+  event_id: string | null;
+  sport: string;
+  commence_time: string;
+  home_team: string;
+  away_team: string;
+  market: string;
+  outcome: string;
+  point: number | null;
+  kalshi_ticker: string;
+  kalshi_side: 'yes' | 'no';
+  price: number;
+  contracts: number;
+  fee: number;
+  fair_prob: number;
+  ev: number;
+  fair_source: string | null;
+  closing_fair_prob: number | null;
+  clv: number | null;
+  result: BetResult;
+  pnl: number | null;
+  settled_at: string | null;
+};
