@@ -26,6 +26,7 @@ jobs:
       - name: Settle bets
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}   # only the free /events call
         run: |
           if [ -z "$DATABASE_URL" ]; then echo "Set DATABASE_URL first."; exit 0; fi
           python -m evscan settle

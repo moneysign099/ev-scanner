@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from .kalshi import KalshiClient, KalshiGame
 from .ladders import PROP_PRIORITY, Rung, price_rungs
@@ -23,6 +24,15 @@ CREDITS_PER_SPORT = 3
 # Sports the app scans (Andrew, 2026-12-25: NBA and NFL only). Others still work
 # from the command line with --sports.
 SCAN_SPORTS = ("nba", "nfl")
+
+# "Today" for a whole-day scan is Andrew's calendar day.
+DAY_TZ = ZoneInfo("America/Los_Angeles")
+
+
+def end_of_day(now: datetime, days_ahead: int = 0) -> datetime:
+    """Midnight at the end of today (or a later day) in DAY_TZ."""
+    day = now.astimezone(DAY_TZ).date() + timedelta(days=days_ahead + 1)
+    return datetime.combine(day, time(0), DAY_TZ)
 
 
 @dataclass
@@ -49,17 +59,22 @@ class ScanResult:
     sports: list[str]
 
 
+def games_in_window(odds: OddsApiClient, req: ScanRequest, now: datetime) -> dict[str, int]:
+    """Games per sport starting inside the horizon. Uses the free /events endpoint."""
+    return {sport: sum(now < t <= now + req.horizon for t in odds.get_event_times(sport))
+            for sport in req.sports}
+
+
 def active_sports(odds: OddsApiClient, req: ScanRequest, now: datetime) -> list[str]:
     """Sports with a game inside the horizon. Uses the free /events endpoint."""
-    out = []
-    for sport in req.sports:
-        if any(now < t <= now + req.horizon for t in odds.get_event_times(sport)):
-            out.append(sport)
-    return out
+    return [s for s, n in games_in_window(odds, req, now).items() if n]
 
 
-def estimate_cost(n_sports: int, req: ScanRequest) -> int:
-    return CREDITS_PER_SPORT * n_sports + req.props_games * req.props_markets
+def estimate_cost(n_sports: int, req: ScanRequest, n_games: int | None = None) -> int:
+    """Credits a scan needs: game lines per sport plus props per game. With the
+    number of games known, props are only counted for games that exist."""
+    props_games = req.props_games if n_games is None else min(req.props_games, n_games)
+    return CREDITS_PER_SPORT * n_sports + props_games * req.props_markets
 
 
 def _suffix_map(games: list[KalshiGame], events: list[Event]) -> dict[str, Event]:

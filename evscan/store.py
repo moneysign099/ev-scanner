@@ -92,6 +92,13 @@ create table if not exists scan_requests (
     edges integer
 );
 
+-- Games left in the day a whole-day scan would cover, for the app's cost preview.
+create table if not exists slate (
+    sport text primary key,
+    games integer not null,
+    counted_at {ts} not null
+);
+
 -- Bets Andrew actually placed, logged from the app, settled from Kalshi.
 create table if not exists bets (
     id {serial} primary key,
@@ -153,6 +160,7 @@ alter table fair_snapshots enable row level security;
 alter table push_tokens enable row level security;
 alter table scan_requests enable row level security;
 alter table bets enable row level security;
+alter table slate enable row level security;
 
 -- On a new scan request, call GitHub's workflow_dispatch for poll.yml. The
 -- token lives in Supabase Vault under the name github_dispatch_token. Errors
@@ -206,12 +214,14 @@ do $$ begin
     create policy anon_register on push_tokens for insert to anon with check (true);
     drop policy if exists anon_update on push_tokens;
     create policy anon_update on push_tokens for update to anon using (true) with check (true);
+    drop policy if exists anon_read on slate;
+    create policy anon_read on slate for select to anon using (true);
     drop policy if exists anon_read on scan_requests;
     create policy anon_read on scan_requests for select to anon using (true);
     -- the app may only ask for a modest scan; the poller still keeps a credit reserve
     drop policy if exists anon_request on scan_requests;
     create policy anon_request on scan_requests for insert to anon with check (
-        status = 'pending' and props_games between 0 and 5 and props_markets between 1 and 3
+        status = 'pending' and props_games between 0 and 30 and props_markets between 1 and 3
         and sports ~ '^[a-z]+(,[a-z]+)*$');
     -- the bet log belongs to the app's one user, who logs, edits and deletes bets
     drop policy if exists anon_all on bets;
@@ -302,6 +312,7 @@ class Store:
         ("edges", "units", "{real}"),         # profit of a flat 1-unit stake at the flagged price
         ("edges", "settled_at", "{ts}"),
         ("edges", "tier", "text"),            # null/edge: cleared the EV bar; best: best of the rest
+        ("scan_requests", "day_scan", "integer not null default 0"),  # 1: every game left today
     ]
 
     def init_schema(self):
@@ -349,19 +360,27 @@ class Store:
         return row[0] if row else None
 
     # -- scan requests from the app ---------------------------------------
-    def add_request(self, sports: list[str], props_games: int = 0, props_markets: int = 1) -> int:
-        cur = self.execute("insert into scan_requests (sports, props_games, props_markets) "
-                           "values (?, ?, ?)" + (" returning id" if self.is_pg else ""),
-                           (",".join(sports), props_games, props_markets))
+    def add_request(self, sports: list[str], props_games: int = 0, props_markets: int = 1,
+                    day_scan: bool = False) -> int:
+        cur = self.execute("insert into scan_requests (sports, props_games, props_markets, day_scan) "
+                           "values (?, ?, ?, ?)" + (" returning id" if self.is_pg else ""),
+                           (",".join(sports), props_games, props_markets, int(day_scan)))
         rid = cur.fetchone()[0] if self.is_pg else cur.lastrowid
         self.commit()
         return rid
 
     def pending_requests(self) -> list[dict]:
-        rows = self.execute("""select id, sports, props_games, props_markets from scan_requests
-                               where status = 'pending' order by id""").fetchall()
+        rows = self.execute("""select id, sports, props_games, props_markets, day_scan
+                               from scan_requests where status = 'pending' order by id""").fetchall()
         return [{"id": r[0], "sports": [s for s in (r[1] or "").split(",") if s],
-                 "props_games": r[2], "props_markets": r[3]} for r in rows]
+                 "props_games": r[2], "props_markets": r[3], "day_scan": r[4]} for r in rows]
+
+    def save_slate(self, counts: dict[str, int], now: datetime):
+        for sport, n in counts.items():
+            self.execute("""insert into slate (sport, games, counted_at) values (?, ?, ?)
+                            on conflict (sport) do update set games = excluded.games,
+                                counted_at = excluded.counted_at""", (sport, n, now))
+        self.commit()
 
     def mark_requests(self, ids: list[int], status: str, **fields):
         cols = ["status = ?"] + [f"{k} = ?" for k in fields]

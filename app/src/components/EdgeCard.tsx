@@ -5,7 +5,8 @@ import { kalshiQuestion, marketName, money, pct, pick, startTime, toAmerican } f
 import { useTheme } from '@/lib/theme';
 import type { EdgeRow } from '@/lib/types';
 
-export function EdgeCard({ edge, below = false }: { edge: EdgeRow; below?: boolean }) {
+export function EdgeCard({ edge, below = false, rank }: { edge: EdgeRow; below?: boolean; rank?: number }) {
+  const top = rank !== undefined && rank <= 3;
   const t = useTheme();
   const badgeBg = !below ? t.goodBg : edge.ev < 0 ? t.noBg : t.chip;
   const badgeFg = !below ? t.good : edge.ev < 0 ? t.no : t.muted;
@@ -16,11 +17,21 @@ export function EdgeCard({ edge, below = false }: { edge: EdgeRow; below?: boole
         accessibilityRole="button"
         style={({ pressed }) => [
           styles.card,
-          { backgroundColor: t.card, borderColor: t.border, opacity: pressed ? 0.7 : 1 },
+          {
+            backgroundColor: t.card,
+            borderColor: top ? t.warn : t.border,
+            borderWidth: top ? 1.5 : StyleSheet.hairlineWidth,
+            opacity: pressed ? 0.7 : 1,
+          },
         ]}
       >
         <View style={styles.row}>
           <View style={[styles.evBadge, { backgroundColor: badgeBg }]}>
+            {rank !== undefined ? (
+              <Text style={{ color: top ? t.warn : t.muted, fontSize: 11, fontWeight: '800' }}>
+                {top ? `★ #${rank} EV` : `#${rank}`}
+              </Text>
+            ) : null}
             <Text style={[styles.ev, { color: badgeFg }]}>{pct(edge.ev, 1, true)}</Text>
             {below ? (
               <Text style={{ color: badgeFg, fontSize: 10, fontWeight: '700' }}>

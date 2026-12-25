@@ -341,3 +341,28 @@ def test_best_of_rest_is_stored_apart_and_never_alerted(store):
     tiers = dict(store.execute("select kalshi_ticker, tier from edges where kalshi_ticker = ?",
                                (rows[0][2],)).fetchall())
     assert tiers[rows[0][2]] == "edge"
+
+
+def test_whole_day_scan_covers_today_pacific_and_props_for_every_game(store):
+    from evscan.pipeline import end_of_day
+    from evscan.poller import count_slate
+    odds = FakeOdds(100_000)
+    end = end_of_day(SNAP)
+    assert end.isoformat() == "2026-12-17T00:00:00-08:00"            # midnight Pacific
+    times = {s: [t for t in odds.get_event_times(s) if SNAP < t <= end] for s in SPORTS}
+    cfg = PollConfig(sports=SPORTS, whole_day=True, props_games=30, send_push=False)
+    res = poll_once(store, odds, FakeKalshi(), ScanConfig(target_books=None, allow_consensus=True),
+                    cfg, now=SNAP, force=True)
+    assert res.status == "ok"
+    assert res.note.count("games") and sum(map(len, times.values())) > 0
+    slate = dict(store.execute("select sport, games from slate").fetchall())
+    assert slate == {s: len(v) for s, v in times.items()}
+    # count_slate rolls to tomorrow once today's games have all started
+    late = max(t for v in times.values() for t in v) + timedelta(minutes=1)
+    counts = count_slate(store, odds, late)
+    assert any(counts.values())
+
+
+def test_day_scan_request_round_trips(store):
+    rid = store.add_request(["nba"], 30, 1, day_scan=True)
+    assert store.pending_requests()[0]["day_scan"] == 1 and rid

@@ -83,8 +83,17 @@ export async function savePushToken(token: string, minEv: number): Promise<void>
 
 let demoRequest: ScanRequestRow | null = null;
 
-export async function requestScan(sports: string[], propsGames: number): Promise<ScanRequestRow> {
-  const row = { sports: sports.join(','), props_games: propsGames, props_markets: 1 };
+// Every scan covers all games left today (Pacific), or tomorrow once today's
+// have started. With props on, each of those games also gets one prop market.
+export const PROPS_ALL_GAMES = 30;
+
+export async function requestScan(sports: string[], props: boolean): Promise<ScanRequestRow> {
+  const row = {
+    sports: sports.join(','),
+    props_games: props ? PROPS_ALL_GAMES : 0,
+    props_markets: 1,
+    day_scan: 1,
+  };
   if (!supabase) {
     demoRequest = {
       id: 1,
@@ -102,6 +111,20 @@ export async function requestScan(sports: string[], propsGames: number): Promise
   const { data, error } = await supabase.from('scan_requests').insert(row).select('*').single();
   if (error) throw new Error(error.message);
   return data as ScanRequestRow;
+}
+
+// Games left today per sport, counted for free every few hours (and on each scan).
+export async function fetchSlate(): Promise<{ games: Record<string, number>; countedAt: string | null }> {
+  if (!supabase) return { games: { nba: 6, nfl: 2 }, countedAt: new Date().toISOString() };
+  const { data, error } = await supabase.from('slate').select('sport, games, counted_at');
+  if (error) return { games: {}, countedAt: null }; // table not there yet: cost shown as a formula
+  const games: Record<string, number> = {};
+  let countedAt: string | null = null;
+  for (const r of data ?? []) {
+    games[r.sport] = r.games;
+    if (!countedAt || r.counted_at > countedAt) countedAt = r.counted_at;
+  }
+  return { games, countedAt };
 }
 
 export async function fetchScanRequest(id: number): Promise<ScanRequestRow | null> {

@@ -228,6 +228,10 @@ def cmd_settle(args) -> int:
     k = KalshiClient()
     print(f"{store.settle_closing_lines(now)} closing lines, {settle_bets(store, k, now)} bets and "
           f"{settle_edges(store, k, now)} flagged bets settled")
+    key = os.environ.get("ODDS_API_KEY", "")
+    if key:                     # free /events call: today's game count for the app
+        from .poller import count_slate
+        print(f"games today: {count_slate(store, OddsApiClient(key), now)}")
     return 0
 
 
