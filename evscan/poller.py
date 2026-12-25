@@ -93,6 +93,7 @@ def poll_once(store: Store, odds: OddsApiClient, kalshi: KalshiClient, scan_cfg:
 
     prev_live = {e.edge_key for e in store.live_edges()}
     store.upsert_edges(run_id, res.edges, now)
+    store.upsert_edges(run_id, res.best, now, tier="best")   # shown, never alerted
     new = [e for e in res.edges if edge_key(e) not in prev_live]
     if new and cfg.send_push:
         tokens = store.push_tokens()

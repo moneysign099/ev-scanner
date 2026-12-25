@@ -5,8 +5,10 @@ import { kalshiQuestion, marketName, money, pct, pick, startTime, toAmerican } f
 import { useTheme } from '@/lib/theme';
 import type { EdgeRow } from '@/lib/types';
 
-export function EdgeCard({ edge }: { edge: EdgeRow }) {
+export function EdgeCard({ edge, below = false }: { edge: EdgeRow; below?: boolean }) {
   const t = useTheme();
+  const badgeBg = !below ? t.goodBg : edge.ev < 0 ? t.noBg : t.chip;
+  const badgeFg = !below ? t.good : edge.ev < 0 ? t.no : t.muted;
   const fairDecimal = 1 / edge.fair_prob;
   return (
     <Pressable
@@ -18,8 +20,13 @@ export function EdgeCard({ edge }: { edge: EdgeRow }) {
         ]}
       >
         <View style={styles.row}>
-          <View style={[styles.evBadge, { backgroundColor: t.goodBg }]}>
-            <Text style={[styles.ev, { color: t.good }]}>{pct(edge.ev, 1, true)}</Text>
+          <View style={[styles.evBadge, { backgroundColor: badgeBg }]}>
+            <Text style={[styles.ev, { color: badgeFg }]}>{pct(edge.ev, 1, true)}</Text>
+            {below ? (
+              <Text style={{ color: badgeFg, fontSize: 10, fontWeight: '700' }}>
+                {edge.ev < 0 ? 'NEG EV' : 'BELOW BAR'}
+              </Text>
+            ) : null}
           </View>
           <View style={styles.main}>
             <Text style={[styles.pick, { color: t.text }]} numberOfLines={2}>

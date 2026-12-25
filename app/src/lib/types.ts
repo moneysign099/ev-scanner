@@ -27,6 +27,7 @@ export type EdgeRow = {
   result?: 'won' | 'lost' | 'void' | null; // how the flagged bet turned out
   units?: number | null; // profit of a flat 1-unit stake
   settled_at?: string | null;
+  tier?: 'edge' | 'best' | null; // best: below the EV bar, kept so a scan always shows picks
 };
 
 export type ClvSummary = {

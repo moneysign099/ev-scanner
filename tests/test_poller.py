@@ -320,3 +320,24 @@ def test_every_flagged_bet_gets_a_result(store):
                markets[next(e.quote.kalshi_ticker for e in started if edge_key(e) == k)]["result"] != win.kalshi_side)
     # games not started yet stay open, and a second run settles nothing new
     assert settle_edges(store, FakeMarkets(markets), now=first + timedelta(minutes=2)) == 0
+
+
+def test_best_of_rest_is_stored_apart_and_never_alerted(store):
+    odds = FakeOdds(100_000)
+    strict = ScanConfig(min_edge=0.5, target_books=None, allow_consensus=True, best_of_rest=5)
+    res = poll_once(store, odds, FakeKalshi(), strict,
+                    PollConfig(sports=SPORTS, horizon=timedelta(days=14), send_push=False),
+                    now=SNAP, force=True)
+    assert res.edges == [] and res.new_edges == []          # nothing clears a 50% bar
+    rows = store.execute("select tier, ev, kalshi_ticker from edges order by ev desc").fetchall()
+    assert 0 < len(rows) <= 5 and all(r[0] == "best" for r in rows)
+    assert len({r[2] for r in rows}) == len(rows)           # one side per contract
+    # a later scan where the same bet clears the bar promotes it, and it stays an edge
+    loose = ScanConfig(min_edge=-1.0, target_books=None, allow_consensus=True, best_of_rest=0)
+    poll_once(store, odds, FakeKalshi(), loose, PollConfig(sports=SPORTS, horizon=timedelta(days=14),
+              send_push=False), now=SNAP + timedelta(minutes=1), force=True)
+    poll_once(store, odds, FakeKalshi(), strict, PollConfig(sports=SPORTS, horizon=timedelta(days=14),
+              send_push=False), now=SNAP + timedelta(minutes=2), force=True)
+    tiers = dict(store.execute("select kalshi_ticker, tier from edges where kalshi_ticker = ?",
+                               (rows[0][2],)).fetchall())
+    assert tiers[rows[0][2]] == "edge"

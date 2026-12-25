@@ -6,7 +6,7 @@ prop market per game for player props (only for the games chosen).
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 
 from .kalshi import KalshiClient, KalshiGame
@@ -43,6 +43,7 @@ class ScanResult:
     rungs: int
     priced: int
     props_games: list[str]
+    best: list[Edge]          # strongest bets below min_edge, best first (not alerted)
     credits_used: int
     credits_left: int | None
     sports: list[str]
@@ -110,10 +111,29 @@ def run_scan(odds: OddsApiClient, kalshi: KalshiClient, cfg: ScanConfig, req: Sc
     priced = price_rungs(rungs, suffix_to_event, cfg.devig, allow_consensus=cfg.allow_consensus)
     edges += find_ladder_edges(priced, cfg, now=now, fair_out=fair)  # spreads, totals, props
     edges.sort(key=lambda e: e.ev, reverse=True)
+    best = best_of_rest(events, priced, cfg, edges, now)
 
     after = int(odds.requests_used) if odds.requests_used else None
     used = after - before if (after is not None and before is not None) else estimate_cost(
         len(sports), ScanRequest(props_games=len(props_for), props_markets=req.props_markets))
     left = int(odds.requests_remaining) if odds.requests_remaining else None
     return ScanResult(events, edges, fair, len(games), matched, len(rungs), len(priced),
-                      props_for, used, left, sports)
+                      props_for, best, used, left, sports)
+
+
+def best_of_rest(events: list[Event], priced, cfg: ScanConfig, edges: list[Edge],
+                 now: datetime) -> list[Edge]:
+    """The best-priced Kalshi bets that missed min_edge, one side per contract,
+    so the app can still show the model's strongest picks when nothing clears
+    the bar. EV can be negative."""
+    if cfg.best_of_rest <= 0:
+        return []
+    loose = replace(cfg, min_edge=-1.0)
+    found = find_edges(events, loose, now=now) + find_ladder_edges(priced, loose, now=now)
+    taken = {e.quote.kalshi_ticker for e in edges}
+    best: dict[str, Edge] = {}
+    for e in sorted(found, key=lambda e: e.ev, reverse=True):
+        t = e.quote.kalshi_ticker
+        if e.ev < cfg.min_edge and t and t not in taken and t not in best:
+            best[t] = e
+    return list(best.values())[:cfg.best_of_rest]

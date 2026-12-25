@@ -48,6 +48,14 @@ export default function EdgeScreen() {
         {edge.away_team} @ {edge.home_team} · {edge.sport.toUpperCase()}
       </Text>
 
+      {edge.tier === 'best' || edge.ev < 0 ? (
+        <Text style={[styles.note, { backgroundColor: t.warnBg, color: t.warn }]}>
+          {edge.ev < 0
+            ? "Negative EV: Kalshi's price is worse than the fair price. Shown only because it's one of the model's strongest picks."
+            : 'Below your EV bar: one of the strongest picks the model found, but the edge is small.'}
+        </Text>
+      ) : null}
+
       {suspect ? (
         <Text style={[styles.note, { backgroundColor: t.warnBg, color: t.warn }]}>
           Most books price this lower than Pinnacle does. Pinnacle&apos;s line may be stale, so check

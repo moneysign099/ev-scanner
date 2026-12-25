@@ -39,6 +39,9 @@ class ScanConfig:
     kelly_multiplier: float = 0.25
     max_stake_fraction: float = 0.02
     markets: set[str] = field(default_factory=lambda: {"h2h", "spreads", "totals"})
+    # Also keep this many of the best-priced bets below min_edge ("best of the
+    # rest"), so a scan always shows something; they are stored apart from edges.
+    best_of_rest: int = 10
 
 
 def group_key(q: Quote) -> tuple:
