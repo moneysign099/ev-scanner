@@ -301,6 +301,7 @@ class Store:
         ("edges", "result", "text"),          # won, lost, void: how a flagged bet turned out
         ("edges", "units", "{real}"),         # profit of a flat 1-unit stake at the flagged price
         ("edges", "settled_at", "{ts}"),
+        ("edges", "tier", "text"),            # null/edge: cleared the EV bar; best: best of the rest
     ]
 
     def init_schema(self):
@@ -421,15 +422,15 @@ class Store:
                      (result, units, at, key))
 
     # -- edges ------------------------------------------------------------
-    def upsert_edges(self, run_id: int, edges: list[Edge], seen_at: datetime):
+    def upsert_edges(self, run_id: int, edges: list[Edge], seen_at: datetime, tier: str = "edge"):
         for e in edges:
             q = e.quote
             self.execute("""
                 insert into edges (edge_key, event_id, sport, commence_time, home_team, away_team,
                     book, market, outcome, point, point_key, first_seen_at, last_seen_at,
                     last_run_id, decimal_odds, fair_prob, fair_source, ev, best_ev, consensus_ev,
-                    kelly, stake, kalshi_ticker, kalshi_side, kalshi_price, kalshi_size)
-                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    kelly, stake, kalshi_ticker, kalshi_side, kalshi_price, kalshi_size, tier)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 on conflict (edge_key) do update set
                     last_seen_at = excluded.last_seen_at, last_run_id = excluded.last_run_id,
                     decimal_odds = excluded.decimal_odds, fair_prob = excluded.fair_prob,
@@ -439,11 +440,13 @@ class Store:
                     consensus_ev = excluded.consensus_ev, kelly = excluded.kelly,
                     stake = excluded.stake, kalshi_ticker = excluded.kalshi_ticker,
                     kalshi_side = excluded.kalshi_side, kalshi_price = excluded.kalshi_price,
-                    kalshi_size = excluded.kalshi_size
+                    kalshi_size = excluded.kalshi_size,
+                    -- once a bet clears the bar it stays an edge for grading
+                    tier = case when coalesce(edges.tier, 'edge') = 'edge' then 'edge' else excluded.tier end
             """, (edge_key(e), q.event_id, q.sport, q.commence_time, q.home_team, q.away_team,
                   q.book, q.market, q.outcome, q.point, group_key(q)[1], seen_at, seen_at, run_id,
                   q.decimal, e.fair_prob, e.fair_source, e.ev, e.ev, e.consensus_ev, e.kelly,
-                  e.stake, q.kalshi_ticker, q.kalshi_side, q.kalshi_price, q.kalshi_size))
+                  e.stake, q.kalshi_ticker, q.kalshi_side, q.kalshi_price, q.kalshi_size, tier))
         self.commit()
 
     def live_edges(self) -> list[LiveEdge]:
@@ -457,7 +460,8 @@ class Store:
         rows = self.execute("""select edge_key, sport, commence_time, home_team, away_team, book,
                                       market, outcome, point, decimal_odds, fair_prob, ev, stake,
                                       first_seen_at, kalshi_ticker, last_run_id
-                               from edges order by ev desc""")
+                               from edges where coalesce(tier, 'edge') = 'edge'
+                               order by ev desc""")
         out = []
         for r in rows.fetchall():
             r = list(r)

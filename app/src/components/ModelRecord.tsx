@@ -27,8 +27,11 @@ const evBucket = (e: EdgeRow) => (e.ev >= 0.1 ? EV_BUCKETS[2] : e.ev >= 0.05 ? E
 const lineSource = (e: EdgeRow) => (e.fair_source.endsWith('+model') ? 'Estimated line' : 'Exact book line');
 
 // How every bet the scanner flagged turned out, placed or not, at 1 unit each.
-export function ModelRecord({ rows }: { rows: EdgeRow[] }) {
+export function ModelRecord({ rows: allRows }: { rows: EdgeRow[] }) {
   const t = useTheme();
+  // picks below the EV bar are graded on their own, so they don't blur the real edges
+  const rows = allRows.filter((e) => e.tier !== 'best');
+  const [rest] = groupBy(allRows.filter((e) => e.tier === 'best'), () => 'Below-the-bar picks');
   const [all] = groupBy(rows, () => 'All');
   if (!all) {
     return (
@@ -82,6 +85,23 @@ export function ModelRecord({ rows }: { rows: EdgeRow[] }) {
           </View>
         ) : null,
       )}
+      {rest ? (
+        <View style={[styles.box, { backgroundColor: t.card, borderColor: t.border }]}>
+          <Text style={[styles.sub, { color: t.text }]}>Below-the-bar picks (graded separately)</Text>
+          <View style={styles.groupRow}>
+            <Text style={{ color: t.text, flex: 1, fontWeight: '600' }}>{rest.n} picks</Text>
+            <Text style={{ color: t.muted, width: 60 }}>{rest.won}-{rest.n - rest.won}</Text>
+            <Text style={{ color: rest.units < 0 ? t.no : t.good, width: 64, textAlign: 'right', fontWeight: '600' }}>
+              {rest.units >= 0 ? '+' : ''}
+              {rest.units.toFixed(1)}u
+            </Text>
+            <Text style={{ color: t.muted, width: 64, textAlign: 'right' }}>{pct(rest.units / rest.n, 0, true)}</Text>
+          </View>
+          <Text style={{ color: t.muted, fontSize: 12 }}>
+            Average EV when shown {pct(rest.ev / rest.n, 1, true)}. These are expected to lose slightly over time.
+          </Text>
+        </View>
+      ) : null}
       <View style={[styles.box, { backgroundColor: t.card, borderColor: t.border }]}>
         <Text style={[styles.sub, { color: t.text }]}>Latest results</Text>
         {rows.slice(0, 25).map((e) => (

@@ -11,6 +11,7 @@ import { useTheme } from '@/lib/theme';
 import type { EdgeRow } from '@/lib/types';
 
 const MIN_EV_STEPS = [0.01, 0.02, 0.03, 0.05];
+const BEST_OF_REST = 10;
 const REFRESH_MS = 60_000; // reads saved results only; never spends odds credits
 const KINDS = [
   { key: 'all', label: 'All bets' },
@@ -64,14 +65,15 @@ export default function EdgesScreen() {
   };
 
   const sports = useMemo(() => [...new Set(edges.map((e) => e.sport))].sort(), [edges]);
-  const shown = edges.filter(
-    (e) =>
-      e.book === 'kalshi' &&
-      // player props are the least certain prices, so they need a bigger edge
-      e.ev >= (isProp(e.market) ? Math.max(settings.minEv, settings.propMinEv) : settings.minEv) &&
-      (!sport || e.sport === sport) &&
-      matchesKind(e.market, kind),
-  ).sort((a, b) => b.ev - a.ev);
+  const inFilters = edges
+    .filter((e) => e.book === 'kalshi' && (!sport || e.sport === sport) && matchesKind(e.market, kind))
+    .sort((a, b) => b.ev - a.ev);
+  // player props are the least certain prices, so they need a bigger edge
+  const clears = (e: EdgeRow) =>
+    e.tier !== 'best' && e.ev >= (isProp(e.market) ? Math.max(settings.minEv, settings.propMinEv) : settings.minEv);
+  const shown = inFilters.filter(clears);
+  // the model's strongest picks below the bar, so a scan never comes back empty
+  const rest = inFilters.filter((e) => !clears(e)).slice(0, BEST_OF_REST);
   // filters that differ from the defaults (all sports, all bets, 2%+)
   const active = (sport ? 1 : 0) + (kind !== 'all' ? 1 : 0) + (settings.minEv !== DEFAULT_SETTINGS.minEv ? 1 : 0);
   const lastSeen = edges.reduce<string | null>(
@@ -114,7 +116,7 @@ export default function EdgesScreen() {
             ) : null}
             <ScanPanel settings={settings} onChange={update} onScanned={load} />
             <Text style={{ color: t.muted }}>
-              {shown.length} of {edges.length} bets · props need {Math.round(settings.propMinEv * 100)}%+
+              {shown.length} {shown.length === 1 ? 'bet clears' : 'bets clear'} your bar · props need {Math.round(settings.propMinEv * 100)}%+
               {lastSeen ? ` · scanned ${ago(lastSeen)}` : ''}
             </Text>
             <View style={styles.filterRow}>
@@ -172,11 +174,30 @@ export default function EdgesScreen() {
             ) : null}
           </View>
         }
-        ListEmptyComponent={
+        ListFooterComponent={
           loading ? undefined : (
-            <Text style={[styles.empty, { color: t.muted }]}>
-              No Kalshi bets above {settings.minEv * 100}% from the last scan. Tap Scan now for fresh prices.
-            </Text>
+            <View style={styles.rest}>
+              {rest.length ? (
+                <>
+                  <Text style={[styles.restTitle, { color: t.text }]}>
+                    {shown.length ? 'Best of the rest' : 'Strongest picks (none clear your bar)'}
+                  </Text>
+                  <Text style={{ color: t.muted, fontSize: 13 }}>
+                    The model&apos;s best-priced bets below your {Math.round(settings.minEv * 100)}% bar. Their EV is
+                    shown as is, so a negative number means the price is worse than fair.
+                  </Text>
+                  {rest.map((e) => (
+                    <EdgeCard key={e.edge_key} edge={e} below />
+                  ))}
+                </>
+              ) : !shown.length ? (
+                <Text style={[styles.empty, { color: t.muted }]}>
+                  {edges.length
+                    ? 'No bets match these filters.'
+                    : 'The last scan found no NBA or NFL games in the next 36 hours that both Kalshi and Pinnacle price. Tap Scan now closer to game time.'}
+                </Text>
+              ) : null}
+            </View>
           )
         }
       />
@@ -212,4 +233,6 @@ const styles = StyleSheet.create({
   chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16 },
   divider: { width: 1, height: 20, marginHorizontal: 4 },
   empty: { textAlign: 'center', marginTop: 40 },
+  rest: { gap: 10, marginTop: 16 },
+  restTitle: { fontSize: 17, fontWeight: '700' },
 });
