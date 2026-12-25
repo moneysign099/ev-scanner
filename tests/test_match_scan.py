@@ -85,10 +85,10 @@ def test_demo_scan_finds_planted_edges():
 
 def test_consensus_fallback_when_no_pinnacle():
     events, _ = load_saved(DATA, ["nba"], prefix="demo_")
-    edges = find_edges(events, ScanConfig(target_books=None), now=NOW)
+    edges = find_edges(events, ScanConfig(target_books=None, allow_consensus=True), now=NOW)
     cons = [e for e in edges if e.fair_source.startswith("consensus")]
     assert cons and cons[0].quote.book == "betmgm"
-    no_cons = find_edges(events, ScanConfig(target_books=None, allow_consensus=False), now=NOW)
+    no_cons = find_edges(events, ScanConfig(target_books=None), now=NOW)   # the default
     assert not any(e.fair_source.startswith("consensus") for e in no_cons)
 
 

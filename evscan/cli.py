@@ -117,7 +117,7 @@ def cmd_scan(args) -> int:
     cfg = ScanConfig(
         devig=args.devig, min_edge=args.min_edge / 100, bankroll=args.bankroll,
         kelly_multiplier=args.kelly, max_quote_age=timedelta(minutes=args.max_age),
-        allow_consensus=not args.no_consensus,
+        allow_consensus=args.consensus,
         target_books=(None if args.books == "all" else set(US_BOOKS) if args.books == "us"
                       else set(args.books.split(","))),
         markets=set(args.markets.split(",")),
@@ -292,8 +292,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--kalshi-contracts", type=int, default=100,
                    help="order size used to compute Kalshi's per-contract fee")
     s.add_argument("--no-kalshi", action="store_true")
-    s.add_argument("--no-consensus", action="store_true",
-                   help="skip games without a Pinnacle line instead of using the book average")
+    s.add_argument("--consensus", action="store_true",
+                   help="when Pinnacle has no line, use the average of other books (off by default)")
     s.add_argument("--tz", default="America/Los_Angeles")
     s.add_argument("--json", action="store_true")
     s.add_argument("--log-csv", help="append every edge found to this CSV")

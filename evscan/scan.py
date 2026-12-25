@@ -31,7 +31,9 @@ class ScanConfig:
     max_edge: float = 0.20          # above this it is almost always stale or bad data
     max_quote_age: timedelta = timedelta(minutes=10)
     consensus_min_books: int = 3    # fallback fair line when the sharp book is missing
-    allow_consensus: bool = True
+    # Pinnacle only by default: averaged US-book prices lost badly in the first
+    # 45 graded bets (7-15, -9.4 units vs 12-11, +1.9 for Pinnacle).
+    allow_consensus: bool = False
     target_books: set[str] | None = field(default_factory=lambda: {"kalshi"})  # None = all
     bankroll: float = 1000.0
     kelly_multiplier: float = 0.25

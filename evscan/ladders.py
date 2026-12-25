@@ -133,12 +133,15 @@ def _pairs(quotes: list[Quote], cfg_devig: str):
         yield book, point, probs
 
 
-def _blend(estimates: list[tuple[str, float]], sharp: str) -> tuple[float, str] | None:
+def _blend(estimates: list[tuple[str, float]], sharp: str,
+           allow_consensus: bool = False) -> tuple[float, str] | None:
     if not estimates:
         return None
     sharp_vals = [p for b, p in estimates if b == sharp]
     if sharp_vals:
         return sum(sharp_vals) / len(sharp_vals), sharp
+    if not allow_consensus:
+        return None
     books = {b for b, _ in estimates}
     if len(books) < 2:
         return None
@@ -146,7 +149,8 @@ def _blend(estimates: list[tuple[str, float]], sharp: str) -> tuple[float, str] 
 
 
 def fair_for_rung(rung: Rung, event: Event, team: str | None, devig: str = "power",
-                  sharp: str = "pinnacle") -> tuple[float, str, bool] | None:
+                  sharp: str = "pinnacle",
+                  allow_consensus: bool = False) -> tuple[float, str, bool] | None:
     """(probability YES wins, source, exact) or None when it can't be priced
     safely. exact is True when a book quotes Kalshi's strike itself."""
     ests: list[tuple[str, float]] = []
@@ -193,7 +197,7 @@ def fair_for_rung(rung: Rung, event: Event, team: str | None, devig: str = "powe
                 continue
             ests.append((book, count_over(line, probs["Over"], rung.strike, disp)))
             exact |= line == rung.strike
-    blended = _blend(ests, sharp)
+    blended = _blend(ests, sharp, allow_consensus)
     if not blended:
         return None
     p, source = blended
@@ -226,7 +230,7 @@ class PricedQuote:
 
 
 def price_rungs(rungs: list[Rung], events_by_suffix: dict[str, Event], devig: str = "power",
-                fee_contracts: int = 100) -> list[PricedQuote]:
+                fee_contracts: int = 100, allow_consensus: bool = False) -> list[PricedQuote]:
     out = []
     for r in rungs:
         ev = events_by_suffix.get(r.suffix)
@@ -238,7 +242,7 @@ def price_rungs(rungs: list[Rung], events_by_suffix: dict[str, Event], devig: st
             team = max(scores, key=scores.get)
             if scores[team] < 1:
                 continue
-        fair = fair_for_rung(r, ev, team, devig)
+        fair = fair_for_rung(r, ev, team, devig, allow_consensus=allow_consensus)
         if not fair:
             continue
         p_yes, source, exact = fair

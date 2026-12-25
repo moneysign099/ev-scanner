@@ -97,12 +97,10 @@ def margin_over(sport: str, line: float, p_cover: float, strike: float) -> float
 
 
 def max_gap(kind: str, sport: str, stat: str | None = None, line: float = 0.0) -> float:
-    """How far from the book's line a Kalshi strike may be before the model is
-    not trusted: about a third of an SD for game lines (4 points on an NBA
-    spread), a quarter of the line (at least 1.5) for props. Wider gaps lean on
-    the assumed spread of outcomes, which is where model error grows."""
-    if kind == "total":
-        return 0.35 * TOTAL_SD.get(sport, 3.0)
-    if kind == "spread":
-        return 0.35 * MARGIN_SD.get(sport, 3.0)
-    return max(1.5, 0.25 * line)
+    """How far from the book's line a Kalshi strike may be priced: about 1
+    point for spreads, totals and counting stats, 5% of the line for yardage
+    props. Further out the price leans on the model's assumed spread of
+    outcomes, which is where it went wrong in early results."""
+    if kind == "prop" and stat in ("pass_yds", "rush_yds", "rec_yds"):
+        return max(1.0, 0.05 * line)
+    return 1.0
