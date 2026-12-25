@@ -25,6 +25,41 @@ def bet_pnl(side: str, result: str, price: float, contracts: int, fee: float) ->
     return round(contracts * (1 - price) - fee if won else -(contracts * price) - fee, 2)
 
 
+def _results(kalshi: KalshiClient, tickers) -> dict[str, str]:
+    """Kalshi result (yes, no, void) for each ticker that has settled."""
+    out = {}
+    for t in set(tickers):
+        try:
+            m = kalshi.get_market(t)
+        except Exception as exc:
+            log.warning("kalshi %s: %s", t, exc)
+            continue
+        if m.get("status") in ("finalized", "settled") and m.get("result") in ("yes", "no", "void"):
+            out[t] = m["result"]
+    return out
+
+
+def settle_edges(store: Store, kalshi: KalshiClient, now: datetime | None = None) -> int:
+    """Record how every flagged bet turned out, placed or not, as profit on a
+    flat 1-unit stake at the price it was flagged at (fee included)."""
+    now = now or datetime.now(timezone.utc)
+    rows = store.unsettled_edges(now)
+    results = _results(kalshi, [r[1] for r in rows])
+    done = 0
+    for key, ticker, side, decimal in rows:
+        res = results.get(ticker)
+        if res is None:
+            continue
+        if res == "void":
+            store.settle_edge(key, "void", 0.0, now)
+        else:
+            won = res == side
+            store.settle_edge(key, "won" if won else "lost", round(decimal - 1 if won else -1.0, 4), now)
+        done += 1
+    store.commit()
+    return done
+
+
 def settle_bets(store: Store, kalshi: KalshiClient, now: datetime | None = None) -> int:
     now = now or datetime.now(timezone.utc)
     done = 0
