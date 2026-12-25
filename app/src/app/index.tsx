@@ -1,6 +1,6 @@
 import { Link, Stack, useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
-import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 
 import { EdgeCard } from '@/components/EdgeCard';
 import { ScanPanel } from '@/components/ScanPanel';
@@ -33,6 +33,7 @@ export default function EdgesScreen() {
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [sport, setSport] = useState<string | null>(null);
   const [kind, setKind] = useState<Kind>('all');
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -70,7 +71,9 @@ export default function EdgesScreen() {
       e.ev >= (isProp(e.market) ? Math.max(settings.minEv, settings.propMinEv) : settings.minEv) &&
       (!sport || e.sport === sport) &&
       matchesKind(e.market, kind),
-  );
+  ).sort((a, b) => b.ev - a.ev);
+  // filters that differ from the defaults (all sports, all bets, 2%+)
+  const active = (sport ? 1 : 0) + (kind !== 'all' ? 1 : 0) + (settings.minEv !== DEFAULT_SETTINGS.minEv ? 1 : 0);
   const lastSeen = edges.reduce<string | null>(
     (m, e) => (m === null || e.last_seen_at > m ? e.last_seen_at : m),
     null,
@@ -114,26 +117,59 @@ export default function EdgesScreen() {
               {shown.length} of {edges.length} bets · props need {Math.round(settings.propMinEv * 100)}%+
               {lastSeen ? ` · scanned ${ago(lastSeen)}` : ''}
             </Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-              <Chip label="All sports" on={!sport} onPress={() => setSport(null)} />
-              {sports.map((s) => (
-                <Chip key={s} label={s.toUpperCase()} on={sport === s} onPress={() => setSport(s)} />
-              ))}
-              <View style={[styles.divider, { backgroundColor: t.border }]} />
-              {MIN_EV_STEPS.map((v) => (
-                <Chip
-                  key={v}
-                  label={`${v * 100}%+`}
-                  on={settings.minEv === v}
-                  onPress={() => update({ ...settings, minEv: v })}
-                />
-              ))}
-            </ScrollView>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-              {KINDS.map((k) => (
-                <Chip key={k.key} label={k.label} on={kind === k.key} onPress={() => setKind(k.key)} />
-              ))}
-            </ScrollView>
+            <View style={styles.filterRow}>
+              <Pressable
+                onPress={() => setFiltersOpen((o) => !o)}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: filtersOpen }}
+                style={[styles.filterButton, { backgroundColor: active ? t.accent : t.chip }]}
+              >
+                <Text style={{ color: active ? '#fff' : t.text, fontWeight: '700' }}>
+                  Filters{active ? ` (${active})` : ''} {filtersOpen ? '▲' : '▼'}
+                </Text>
+              </Pressable>
+              <Text style={{ color: t.muted, fontSize: 13 }}>Sorted by EV</Text>
+            </View>
+            {filtersOpen ? (
+              <View style={[styles.filterBox, { backgroundColor: t.card, borderColor: t.border }]}>
+                <Text style={[styles.filterLabel, { color: t.muted }]}>SPORT</Text>
+                <View style={styles.wrap}>
+                  <Chip label="All" on={!sport} onPress={() => setSport(null)} />
+                  {sports.map((s) => (
+                    <Chip key={s} label={s.toUpperCase()} on={sport === s} onPress={() => setSport(s)} />
+                  ))}
+                </View>
+                <Text style={[styles.filterLabel, { color: t.muted }]}>BET TYPE</Text>
+                <View style={styles.wrap}>
+                  {KINDS.map((k) => (
+                    <Chip key={k.key} label={k.label} on={kind === k.key} onPress={() => setKind(k.key)} />
+                  ))}
+                </View>
+                <Text style={[styles.filterLabel, { color: t.muted }]}>MINIMUM EV</Text>
+                <View style={styles.wrap}>
+                  {MIN_EV_STEPS.map((v) => (
+                    <Chip
+                      key={v}
+                      label={`${v * 100}%+`}
+                      on={settings.minEv === v}
+                      onPress={() => update({ ...settings, minEv: v })}
+                    />
+                  ))}
+                </View>
+                {active ? (
+                  <Pressable
+                    onPress={() => {
+                      setSport(null);
+                      setKind('all');
+                      update({ ...settings, minEv: DEFAULT_SETTINGS.minEv });
+                    }}
+                    accessibilityRole="button"
+                  >
+                    <Text style={{ color: t.accent, fontWeight: '600' }}>Clear filters</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : null}
           </View>
         }
         ListEmptyComponent={
@@ -168,6 +204,11 @@ const styles = StyleSheet.create({
   header: { gap: 10, marginBottom: 12 },
   banner: { padding: 10, borderRadius: 8, fontSize: 13, overflow: 'hidden' },
   chips: { gap: 8, alignItems: 'center' },
+  filterRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  filterButton: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16 },
+  filterBox: { borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, padding: 12, gap: 8 },
+  filterLabel: { fontSize: 12, fontWeight: '700', letterSpacing: 0.8 },
+  wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16 },
   divider: { width: 1, height: 20, marginHorizontal: 4 },
   empty: { textAlign: 'center', marginTop: 40 },
