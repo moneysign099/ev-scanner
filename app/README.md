@@ -51,3 +51,22 @@ the chosen EV.
 npx tsc --noEmit
 npx eslint .
 ```
+
+## Using it without your computer (EAS Update)
+
+The app's JavaScript is published to Expo's servers with EAS Update (free plan),
+so Expo Go loads it with no dev server running. Expo Go must be signed in as
+the `moneysign` Expo account. Open:
+
+`exp://u.expo.dev/10cb7885-21c5-455c-bfa2-e470525fc7b4?channel-name=production&runtime-version=exposdk:58.0.0`
+
+The Supabase URL and key come from the EAS "production" environment variables
+(not `.env`). To publish a new version, from `app/`:
+
+```bash
+npx eas-cli@latest update --branch production --environment production --message "what changed"
+```
+
+`runtimeVersion` uses the `sdkVersion` policy because Expo Go only loads
+updates built for its SDK; after an SDK upgrade, publish again and use the new
+runtime-version in the link.
