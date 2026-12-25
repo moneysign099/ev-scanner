@@ -85,3 +85,21 @@ export function fairSource(src: string): string {
 export function scanCost(sports: number, propsGames: number, propsMarkets = 1): number {
   return 3 * sports + propsGames * propsMarkets;
 }
+
+// The Kalshi question this bet answers, phrased as its YES side, e.g.
+// "Golden State Warriors win by more than 1.5?". Buying NO bets that it is false.
+export function kalshiQuestion(e: EdgeRow): string {
+  const other = (team: string) => (team === e.home_team ? e.away_team : e.home_team);
+  const no = e.kalshi_side === 'no';
+  if (e.market === 'h2h') return `${no ? other(e.outcome) : e.outcome} win?`;
+  if (e.market === 'spreads' && e.point !== null) {
+    const team = e.outcome.replace(/\s[+-][\d.]+$/, '');
+    return `${no ? other(team) : team} win by more than ${Math.abs(e.point)}?`;
+  }
+  if (e.market === 'totals' && e.point !== null) {
+    return `Over ${e.point} total ${e.sport === 'nhl' ? 'goals' : 'points'}?`;
+  }
+  // props: "Ja Morant 25+ points" (YES) or "Ja Morant under 25 points" (NO)
+  const m = e.outcome.match(/^(.*) under (\d+) (.*)$/);
+  return `${m ? `${m[1]} ${m[2]}+ ${m[3]}` : e.outcome}?`;
+}

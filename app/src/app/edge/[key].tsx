@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { fetchEdge } from '@/lib/api';
-import { ago, fairSource, marketName, money, pct, pick, startTime, toAmerican } from '@/lib/format';
+import { ago, fairSource, kalshiQuestion, marketName, money, pct, pick, startTime, toAmerican } from '@/lib/format';
 import { useTheme } from '@/lib/theme';
 import type { EdgeRow } from '@/lib/types';
 
@@ -56,14 +56,31 @@ export default function EdgeScreen() {
 
       {edge.kalshi_ticker && edge.kalshi_price !== null ? (
         <View style={[styles.box, { backgroundColor: t.card, borderColor: t.border }]}>
-          <Text style={[styles.boxTitle, { color: t.text }]}>On Kalshi</Text>
-          <Text style={{ color: t.text }}>
-            Buy {edge.kalshi_side?.toUpperCase()} on {edge.kalshi_ticker} at{' '}
-            {Math.round(edge.kalshi_price * 100)}¢ or less.
+          <Text style={[styles.label, { color: t.muted }]}>ON KALSHI</Text>
+          <View style={styles.buyRow}>
+            <View style={[styles.sideBadge, { backgroundColor: edge.kalshi_side === 'no' ? t.noBg : t.yesBg }]}>
+              <Text style={[styles.sideText, { color: edge.kalshi_side === 'no' ? t.no : t.yes }]}>
+                BUY {edge.kalshi_side?.toUpperCase()}
+              </Text>
+            </View>
+            <View style={styles.priceCol}>
+              <Text style={[styles.price, { color: t.text }]}>{Math.round(edge.kalshi_price * 100)}¢</Text>
+              <Text style={{ color: t.muted, fontSize: 13 }}>or less</Text>
+            </View>
+          </View>
+
+          <Text style={[styles.label, { color: t.muted }]}>ON THE QUESTION</Text>
+          <Text style={[styles.question, { color: t.text }]}>{kalshiQuestion(edge)}</Text>
+
+          <Text style={[styles.label, { color: t.muted }]}>YOU WIN IF</Text>
+          <Text style={[styles.winIf, { color: t.good }]}>{pick(edge)}</Text>
+
+          <Text style={{ color: t.muted, fontSize: 12 }} selectable>
+            Ticker {edge.kalshi_ticker}
           </Text>
-          <Text style={{ color: t.muted, marginTop: 4 }}>
+          <Text style={{ color: t.muted, fontSize: 12 }}>
             {edge.kalshi_size !== null ? `${edge.kalshi_size} contracts were offered at that price. ` : ''}
-            Odds shown include Kalshi&apos;s taker fee. A resting limit order avoids the fee.
+            Odds include Kalshi&apos;s taker fee. A resting limit order avoids the fee.
           </Text>
         </View>
       ) : null}
@@ -79,7 +96,7 @@ export default function EdgeScreen() {
         {rows.map(([k, v]) => (
           <View key={k} style={styles.kv}>
             <Text style={{ color: t.muted }}>{k}</Text>
-            <Text style={{ color: t.text, fontWeight: '600' }}>{v}</Text>
+            <Text style={[styles.kvValue, { color: t.text }]}>{v}</Text>
           </View>
         ))}
       </View>
@@ -97,4 +114,13 @@ const styles = StyleSheet.create({
   box: { borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, padding: 14, gap: 10, marginBottom: 12 },
   boxTitle: { fontSize: 16, fontWeight: '700' },
   kv: { flexDirection: 'row', justifyContent: 'space-between', gap: 12 },
+  kvValue: { fontWeight: '600', flexShrink: 1, textAlign: 'right' },
+  label: { fontSize: 12, fontWeight: '700', letterSpacing: 0.8 },
+  buyRow: { flexDirection: 'row', alignItems: 'center', gap: 16, marginBottom: 4 },
+  sideBadge: { borderRadius: 10, paddingHorizontal: 16, paddingVertical: 10 },
+  sideText: { fontSize: 24, fontWeight: '800', letterSpacing: 0.5 },
+  priceCol: { alignItems: 'flex-start' },
+  price: { fontSize: 28, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  question: { fontSize: 18, fontWeight: '600', marginBottom: 4 },
+  winIf: { fontSize: 17, fontWeight: '700', marginBottom: 4 },
 });
