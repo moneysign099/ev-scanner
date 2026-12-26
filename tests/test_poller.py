@@ -366,3 +366,31 @@ def test_whole_day_scan_covers_today_pacific_and_props_for_every_game(store):
 def test_day_scan_request_round_trips(store):
     rid = store.add_request(["nba"], 30, 1, day_scan=True)
     assert store.pending_requests()[0]["day_scan"] == 1 and rid
+
+
+def test_scalar_settlement_pays_the_settlement_value():
+    from evscan.bets import bet_pnl, yes_value
+    m = {"status": "finalized", "result": "scalar", "settlement_value_dollars": "0.2300"}
+    assert yes_value(m) == pytest.approx(0.23)
+    assert yes_value({"status": "active", "result": ""}) is None
+    # 10 YES at 40c with 17c fee get 23c each; 10 NO at 60c get 77c each
+    assert bet_pnl("yes", 0.23, 0.40, 10, 0.17) == pytest.approx(2.3 - 4.0 - 0.17)
+    assert bet_pnl("no", 0.23, 0.60, 10, 0.17) == pytest.approx(7.7 - 6.0 - 0.17)
+    assert bet_pnl("yes", 1.0, 0.40, 10, 0.17) == bet_pnl("yes", "yes", 0.40, 10, 0.17)
+
+
+def test_flagged_prop_settled_as_scalar_is_graded(store):
+    from evscan.bets import settle_edges
+    res = poll_once(store, FakeOdds(100_000), FakeKalshi(), scan_cfg(),
+                    PollConfig(sports=SPORTS, horizon=timedelta(days=14), send_push=False),
+                    now=SNAP, force=True)
+    keys = store.unsettled_edges(SNAP + timedelta(days=30))
+    assert keys and res.status == "ok"
+    key, ticker, side, decimal = keys[0]
+    kal = FakeMarkets({ticker: {"status": "finalized", "result": "scalar",
+                                "settlement_value_dollars": "0.2300"}})
+    assert settle_edges(store, kal, SNAP + timedelta(days=30)) >= 1
+    result, units = store.execute("select result, units from edges where edge_key = ?", (key,)).fetchone()
+    paid = 0.23 if side == "yes" else 0.77
+    assert units == pytest.approx(paid * decimal - 1, abs=1e-4)
+    assert result == ("won" if units > 0 else "lost")
