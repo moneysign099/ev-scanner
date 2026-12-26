@@ -245,6 +245,25 @@ export async function deleteBet(id: number): Promise<void> {
 }
 
 // Every flagged bet that has settled, placed or not: the model's track record.
+// Flagged picks from recent scans that have no result yet: games still to be
+// played, or finished games Kalshi hasn't settled. Graded hourly.
+export async function fetchPendingPicks(): Promise<EdgeRow[]> {
+  if (!supabase) return demoEdges().filter((e) => e.book === 'kalshi').map((e) => ({ ...e, result: null }));
+  const since = new Date(Date.now() - 3 * 86_400_000).toISOString();
+  const { data, error } = await supabase
+    .from('edges')
+    .select('*')
+    .eq('book', 'kalshi')
+    .is('result', null)
+    .not('kalshi_ticker', 'is', null)
+    .gte('commence_time', since)
+    .order('commence_time', { ascending: true })
+    .order('ev', { ascending: false })
+    .limit(200);
+  if (error) throw new Error(error.message);
+  return (data ?? []) as EdgeRow[];
+}
+
 export async function fetchModelRecord(): Promise<EdgeRow[]> {
   if (!supabase) {
     // sample: grade the demo's Kalshi bets alternately

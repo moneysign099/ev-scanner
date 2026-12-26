@@ -10,10 +10,12 @@ import {
 } from "react-native";
 
 import { ModelRecord } from "@/components/ModelRecord";
+import { PendingPicks } from "@/components/PendingPicks";
 import {
   deleteBet,
   fetchBets,
   fetchModelRecord,
+  fetchPendingPicks,
   setBetResult,
 } from "@/lib/api";
 import {
@@ -82,12 +84,14 @@ export default function BetsScreen() {
   const [open, setOpen] = useState<number | null>(null);
   const [tab, setTab] = useState<"mine" | "model">("mine");
   const [record, setRecord] = useState<EdgeRow[]>([]);
+  const [pendingPicks, setPendingPicks] = useState<EdgeRow[]>([]);
 
   const load = useCallback(async () => {
     try {
-      const [b, r] = await Promise.all([fetchBets(), fetchModelRecord()]);
+      const [b, r, p] = await Promise.all([fetchBets(), fetchModelRecord(), fetchPendingPicks()]);
       setBets(b);
       setRecord(r);
+      setPendingPicks(p);
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -155,6 +159,7 @@ export default function BetsScreen() {
         ))}
       </View>
 
+      {tab === "model" ? <PendingPicks rows={pendingPicks} /> : null}
       {tab === "model" ? <ModelRecord rows={record} /> : null}
       {tab === "mine" ? (
         <>
