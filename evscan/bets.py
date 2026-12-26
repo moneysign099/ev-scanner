@@ -17,16 +17,42 @@ from .store import Store
 log = logging.getLogger(__name__)
 
 
-def bet_pnl(side: str, result: str, price: float, contracts: int, fee: float) -> float:
-    """Profit in dollars. result is Kalshi's market result: yes, no or void."""
+def bet_pnl(side: str, result, price: float, contracts: int, fee: float) -> float:
+    """Profit in dollars. result is yes, no, void, or the dollars a YES contract
+    paid when Kalshi settled the market at a value (see yes_value)."""
     if result == "void":
         return 0.0
-    won = result == side
-    return round(contracts * (1 - price) - fee if won else -(contracts * price) - fee, 2)
+    paid = side_value(result, side)
+    return round(contracts * paid - contracts * price - fee, 2)
 
 
-def _results(kalshi: KalshiClient, tickers) -> dict[str, str]:
-    """Kalshi result (yes, no, void) for each ticker that has settled."""
+def yes_value(m: dict):
+    """What one YES contract paid on a settled market: 1.0 or 0.0, the
+    settlement value for a "scalar" result (a player prop where the player was
+    ruled out pays a set amount, e.g. $0.23), "void", or None if not settled."""
+    if m.get("status") not in ("finalized", "settled"):
+        return None
+    r = m.get("result")
+    if r in ("yes", "no"):
+        return 1.0 if r == "yes" else 0.0
+    if r == "void":
+        return "void"
+    if r == "scalar":
+        try:
+            return min(max(float(m.get("settlement_value_dollars")), 0.0), 1.0)
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def side_value(result, side: str) -> float:
+    """What one contract on `side` paid. result is yes/no or a YES value."""
+    v = 1.0 if result == "yes" else 0.0 if result == "no" else float(result)
+    return v if side == "yes" else 1.0 - v
+
+
+def _results(kalshi: KalshiClient, tickers) -> dict:
+    """yes_value for each ticker that has settled."""
     out = {}
     for t in set(tickers):
         try:
@@ -34,8 +60,9 @@ def _results(kalshi: KalshiClient, tickers) -> dict[str, str]:
         except Exception as exc:
             log.warning("kalshi %s: %s", t, exc)
             continue
-        if m.get("status") in ("finalized", "settled") and m.get("result") in ("yes", "no", "void"):
-            out[t] = m["result"]
+        v = yes_value(m)
+        if v is not None:
+            out[t] = v
     return out
 
 
@@ -53,8 +80,9 @@ def settle_edges(store: Store, kalshi: KalshiClient, now: datetime | None = None
         if res == "void":
             store.settle_edge(key, "void", 0.0, now)
         else:
-            won = res == side
-            store.settle_edge(key, "won" if won else "lost", round(decimal - 1 if won else -1.0, 4), now)
+            # a 1-unit stake buys decimal units of payout per $1 a contract pays
+            units = round(side_value(res, side) * decimal - 1, 4)
+            store.settle_edge(key, "won" if units > 0 else "lost", units, now)
         done += 1
     store.commit()
     return done
@@ -76,12 +104,11 @@ def settle_bets(store: Store, kalshi: KalshiClient, now: datetime | None = None)
         except Exception as exc:
             log.warning("bet %s: %s", b["id"], exc)
             m = None
-        status, result = (m or {}).get("status"), (m or {}).get("result")
-        if status in ("finalized", "settled") and result in ("yes", "no", "void"):
-            won = result == b["kalshi_side"]
-            updates.update(result="void" if result == "void" else "won" if won else "lost",
-                           pnl=bet_pnl(b["kalshi_side"], result, b["price"], b["contracts"], b["fee"]),
-                           settled_at=now)
+        result = yes_value(m or {})
+        if result is not None:
+            pnl = bet_pnl(b["kalshi_side"], result, b["price"], b["contracts"], b["fee"])
+            updates.update(result="void" if result == "void" else "won" if pnl > 0 else "lost",
+                           pnl=pnl, settled_at=now)
             done += 1
         if updates:
             store.update_bet(b["id"], **updates)
