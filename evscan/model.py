@@ -15,13 +15,15 @@ from statistics import NormalDist
 _N = NormalDist()
 
 # Standard deviation of final margin / total by sport (points or goals).
-MARGIN_SD = {"nba": 12.5, "ncaab": 11.0, "nfl": 13.5, "ncaaf": 15.5}
+MARGIN_SD = {"nba": 12.5, "ncaab": 11.0, "nfl": 12.0, "ncaaf": 15.5}
 TOTAL_SD = {"nba": 18.0, "ncaab": 15.0, "nfl": 13.0, "ncaaf": 16.0}
 
-# Variance / mean for player stats (1 = Poisson). Rough league-wide values.
+# Variance / mean for player stats (1 = Poisson). Points and passing yards are
+# measured from Kalshi's closing ladders (scripts/check_ladders.py); the rest are
+# rough league-wide values, not checked yet.
 STAT_DISPERSION = {
-    "points": 2.1, "rebounds": 1.3, "assists": 1.25, "threes": 1.05, "pra": 2.4,
-    "pass_yds": 18.0, "rush_yds": 15.0, "rec_yds": 16.0, "receptions": 1.1,
+    "points": 3.0, "rebounds": 1.3, "assists": 1.25, "threes": 1.05, "pra": 2.4,
+    "pass_yds": 22.0, "rush_yds": 15.0, "rec_yds": 16.0, "receptions": 1.1,
     "pass_tds": 1.0, "goals": 1.0, "hockey_points": 1.05, "hockey_assists": 1.0,
     "saves": 1.4,
 }
@@ -81,6 +83,43 @@ def count_over(line: float, p_over: float, strike: float, dispersion: float) -> 
     return 1 - negbin_cdf(math.floor(strike), mean, dispersion)
 
 
+# NFL games end on some margins far more often than a smooth curve says (3 and 7
+# above all). Each weight is how likely that margin is relative to the curve,
+# measured from Kalshi's closing spread ladders, Nov 14 to Dec 25 2026
+# (scripts/check_ladders.py). Margins not listed get 0.8.
+NFL_MARGIN_WEIGHT = {0: 0.1, 3: 2.75, 4: 1.0, 5: 0.7, 6: 1.1, 7: 1.95, 10: 1.25, 14: 1.4, 17: 1.4}
+_NFL_MARGINS = range(-75, 76)
+
+
+def _nfl_tail(mean: float, line: float) -> tuple[float, float]:
+    """(P(margin > line), P(margin < line)); the rest is a push on line itself."""
+    over = under = total = 0.0
+    for k in _NFL_MARGINS:
+        w = (math.exp(-((k - mean) / MARGIN_SD["nfl"]) ** 2 / 2)
+             * NFL_MARGIN_WEIGHT.get(abs(k), 0.8))
+        total += w
+        if k > line:
+            over += w
+        elif k < line:
+            under += w
+    return over / total, under / total
+
+
+def nfl_margin_over(line: float, p_cover: float, strike: float) -> float:
+    """P(team wins by more than strike), fitted so that the team covers line
+    with p_cover once pushes are refunded, the way a book's price works."""
+    p_cover = min(max(p_cover, 1e-4), 1 - 1e-4)
+    lo, hi = -60.0, 60.0
+    for _ in range(40):
+        mid = (lo + hi) / 2
+        over, under = _nfl_tail(mid, line)
+        if over / (over + under) < p_cover:
+            lo = mid
+        else:
+            hi = mid
+    return _nfl_tail((lo + hi) / 2, strike)[0]
+
+
 def total_over(sport: str, line: float, p_over: float, strike: float) -> float | None:
     if sport in TOTAL_SD:
         return normal_over(line, p_over, strike, TOTAL_SD[sport])
@@ -91,6 +130,8 @@ def total_over(sport: str, line: float, p_over: float, strike: float) -> float |
 
 def margin_over(sport: str, line: float, p_cover: float, strike: float) -> float | None:
     """P(team wins by more than strike) given P(team covers -line) = p_cover."""
+    if sport == "nfl":
+        return nfl_margin_over(line, p_cover, strike)
     if sport in MARGIN_SD:
         return normal_over(line, p_cover, strike, MARGIN_SD[sport])
     return None

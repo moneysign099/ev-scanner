@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from evscan.ladders import parse_rungs, player_key, price_rungs
-from evscan.model import count_over, margin_over, max_gap, normal_over, total_over
+from evscan.model import MARGIN_SD, count_over, margin_over, max_gap, normal_over, total_over
 from evscan.models import Event, Quote
 from evscan.odds import american_to_decimal
 from evscan.scan import ScanConfig, find_ladder_edges
@@ -27,6 +27,21 @@ def test_further_strikes_are_less_likely():
     assert margin_over("nba", 5.5, 0.5, 8.5) < 0.5 < margin_over("nba", 5.5, 0.5, 2.5)
     # an even NBA line 3 points off moves the price roughly 9-10 points
     assert 0.38 < margin_over("nba", 5.5, 0.5, 8.5) < 0.42
+
+
+def test_nfl_spreads_respect_key_numbers():
+    # the book's own line comes back unchanged
+    assert margin_over("nfl", 2.5, 0.55, 2.5) == pytest.approx(0.55, abs=1e-6)
+    # 3 is the most common NFL margin: Kalshi drops about 7c from -2.5 to -3.5
+    across_3 = 0.5 - margin_over("nfl", 2.5, 0.5, 3.5)
+    across_5 = margin_over("nfl", 4.5, 0.5, 4.5) - margin_over("nfl", 4.5, 0.5, 5.5)
+    assert 0.06 < across_3 < 0.09 and across_5 < 0.03
+    assert normal_over(2.5, 0.5, 3.5, MARGIN_SD["nfl"]) > 0.46     # what a smooth curve says
+    # a line of exactly 3 refunds pushes, so both neighbours sit about half of P(3) away
+    up, down = margin_over("nfl", 3.0, 0.5, 2.5), margin_over("nfl", 3.0, 0.5, 3.5)
+    assert up + down == pytest.approx(1, abs=0.01) and 0.06 < up - down < 0.09
+    # underdog side is the mirror image
+    assert margin_over("nfl", -3.5, 0.5, -2.5) == pytest.approx(0.5 - across_3, abs=0.01)
 
 
 def test_max_gap_limits():
@@ -93,6 +108,14 @@ def test_pinnacle_only_by_default():
     # Ja Morant only has DraftKings and FanDuel lines, so no price without Pinnacle
     assert not any("Ja Morant" in pq.quote.outcome for pq in priced)
     assert all(pq.source == "pinnacle" for pq in priced)
+
+
+def test_stale_book_lines_are_not_used():
+    price = lambda now: price_rungs(rungs(), {SUFFIX: event()}, allow_consensus=True, now=now,
+                                    max_quote_age=timedelta(minutes=10))
+    kinds = lambda priced: {pq.quote.market for pq in priced}
+    assert kinds(price(NOW + timedelta(minutes=9))) == {"spreads", "totals", "player_points"}
+    assert price(NOW + timedelta(minutes=11)) == []
 
 
 def test_price_rungs_names_picks_and_skips_unpriceable():

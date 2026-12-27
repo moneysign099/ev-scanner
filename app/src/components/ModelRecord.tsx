@@ -63,8 +63,9 @@ export function ModelRecord({ rows: allRows }: { rows: EdgeRow[] }) {
           <Stat label="" value="" />
         </View>
         <Text style={{ color: t.muted, fontSize: 12 }}>
-          Every flagged bet, staked 1 unit at the price it was flagged at, fee included. If the model is right,
-          ROI should land near the average EV over a few hundred bets. One bet&apos;s result tells you little.
+          Every flagged bet, staked 1 unit at the price it was flagged at, fee included. Luck swamps the edge
+          here for a long time: confirming a 3% edge from results alone takes roughly 8,700 bets. Beating the
+          closing price shows it much sooner.
         </Text>
       </View>
       {sections.map(([title, groups]) =>
