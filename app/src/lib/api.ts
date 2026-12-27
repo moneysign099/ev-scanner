@@ -172,7 +172,7 @@ export async function fetchScanState(): Promise<{ latest: ScanRequestRow | null;
 }
 
 // ---- bet log -------------------------------------------------------------
-// Results settle automatically from Kalshi on the backend (every 4 hours).
+// Results settle automatically from Kalshi on the backend (hourly).
 
 let demoBets: BetRow[] = [];
 

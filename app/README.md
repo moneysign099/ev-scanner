@@ -1,19 +1,18 @@
 # EV Scanner app
 
-Expo (React Native) app for iOS and Android that shows the +EV bets the
-backend poller finds, with push alerts for new ones.
+Expo (React Native) app for iOS and Android that shows the picks the backend
+finds. Built with Expo Router and TypeScript.
 
 Screens:
 
-- **+EV Bets**: live bets sorted by EV, filters by sport, minimum EV and book,
-  refreshes every minute and on pull-down (reading saved results only).
-- **Scan now** asks the backend for a fresh scan and shows the credits left
-  and what the scan can cost. It is the only thing that spends Odds API credits.
-- **Bet details**: odds vs fair odds, where the fair line came from, EV against
-  the average of all books (a warning shows when they disagree), quarter-Kelly
-  stake, and the exact Kalshi contract to buy.
-- **Alerts & stats**: turn push alerts on with a minimum EV, closing-line value
-  so far, and the last scan.
+- **+EV Bets**: one list ranked by EV, with the top 3 starred and filters in a
+  dropdown. Picks below the EV bar are labeled. **Scan now** shows its credit
+  cost first and is the only thing that spends Odds API credits.
+- **Bet details**: the side and price to buy, odds against fair odds, where the
+  fair price came from, a suggested stake, and a form to log the bet.
+- **My bets**: profit, return and closing-line value on logged bets. The
+  **Model record** tab grades every flagged pick, placed or not.
+- **Settings**: minimum EV for player props, push alerts, and the last scan.
 
 Without Supabase settings the app runs on bundled sample data.
 
@@ -27,12 +26,13 @@ npx expo start              # scan the QR code with Expo Go
 ```
 
 The two values are in Supabase under Project Settings → API: the project URL
-and the `anon` public key. The anon key can only read bets and register a push
-token; the backend sets up those access rules itself on its first run.
+and the `anon` public key. The backend sets up the database access rules on its
+first run. The app is built for a single user and has no login yet.
 
 ## Push alerts
 
-Push needs a development or store build, not Expo Go:
+Push needs a development or store build, not Expo Go. It hasn't been tested end
+to end on a device yet:
 
 ```bash
 npx eas-cli@latest login
