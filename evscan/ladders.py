@@ -11,7 +11,8 @@ import logging
 import math
 import re
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
 
 from .match import label_score, tokens
 from .model import (STAT_DISPERSION, count_over, margin_over, max_gap, total_over)
@@ -230,7 +231,16 @@ class PricedQuote:
 
 
 def price_rungs(rungs: list[Rung], events_by_suffix: dict[str, Event], devig: str = "power",
-                fee_contracts: int = 100, allow_consensus: bool = False) -> list[PricedQuote]:
+                fee_contracts: int = 100, allow_consensus: bool = False,
+                now: datetime | None = None,
+                max_quote_age: timedelta | None = None) -> list[PricedQuote]:
+    """Price every rung that has a book line close enough. With now and
+    max_quote_age, book quotes older than that are ignored."""
+    if now and max_quote_age:
+        events_by_suffix = {
+            s: replace(ev, quotes=[q for q in ev.quotes
+                                   if not q.last_update or now - q.last_update <= max_quote_age])
+            for s, ev in events_by_suffix.items()}
     out = []
     for r in rungs:
         ev = events_by_suffix.get(r.suffix)

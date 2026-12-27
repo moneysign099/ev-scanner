@@ -8,7 +8,8 @@ price. Kalshi's taker fee is included in every EV.
 
 Kalshi lists ladders ("Over 226.5", "wins by over 8.5", "Ja Morant: 25+") while
 books quote one main line, so `evscan/model.py` fits a distribution to the
-book's line (normal for NBA/NFL margins and totals, Poisson for NHL goals,
+book's line (normal for NBA margins and NBA/NFL totals, a curve with extra
+weight on 3, 7 and other common margins for NFL spreads, Poisson for NHL goals,
 negative binomial for player stats) and reads off Kalshi's strike. A strike
 that a book quotes exactly uses the book's price as is; others are marked
 `+model`, and strikes more than about 1 point from the book's line (5% for
@@ -168,6 +169,16 @@ BetRivers, ESPN BET, Fanatics, Hard Rock, Bally) and Kalshi.
 - Kalshi spreads and totals (`KXNBASPREAD`, `KXNBATOTAL` and so on) are not
   scanned yet; only game winners.
 - Kalshi order book depth is often thin: check the contracts available.
+
+## Checking the model
+
+`python scripts/check_ladders.py KXNFLSPREAD KXNBAPTS` compares the model with
+Kalshi's own closing prices on settled games, for free. Run it before changing
+the spreads of outcomes in `evscan/model.py`.
+
+A minutes-and-injuries projection for NBA points was backtested on 160 games
+(Nov 14 to Dec 26 2026) and left out: it predicted results worse than Kalshi's
+closing prices (log loss 0.534 against 0.522) and added nothing to them.
 
 ## Tests
 
