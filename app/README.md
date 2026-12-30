@@ -9,7 +9,7 @@ Screens:
   prop above the minimum edge, with filters in a dropdown. **Scan props** shows
   its credit cost first and is the only thing that spends Odds API credits.
 - **Results**: every graded and pending pick, played or not.
-- **Settings**: slip type, prop types to scan, push alerts, and the last scan.
+- **Settings**: slip type, prop types to scan, and the last scan.
 
 Without Supabase settings the app runs on bundled sample data.
 
@@ -29,7 +29,8 @@ first run. The app is built for a single user and has no login yet.
 ## Push alerts
 
 Push needs a development or store build, not Expo Go. It hasn't been tested end
-to end on a device, and PrizePicks scans don't send alerts yet:
+to end on a device, and the switch is hidden in Settings because PrizePicks
+scans don't send alerts yet:
 
 ```bash
 npx eas-cli@latest login
