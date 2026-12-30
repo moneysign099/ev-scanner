@@ -87,7 +87,7 @@ export default function EdgesScreen() {
         options={{
           headerLeft: () => (
             <Link href="/bets" style={{ color: t.accent, fontSize: 16 }}>
-              My bets
+              Results
             </Link>
           ),
           headerRight: () => (
@@ -115,17 +115,15 @@ export default function EdgesScreen() {
               <Text style={[styles.banner, { backgroundColor: t.warnBg, color: t.warn }]}>{error}</Text>
             ) : null}
             <ScanPanel settings={settings} onChange={update} onScanned={load} />
-            <Text style={{ color: t.muted }}>
-              {ranked.length} {ranked.length === 1 ? 'bet' : 'bets'} ranked strongest to weakest · {clearing} clear
-              your {Math.round(settings.minEv * 100)}% bar (props {Math.round(Math.max(settings.minEv, settings.propMinEv) * 100)}%)
-              {lastSeen ? ` · scanned ${ago(lastSeen)}` : ''}
-            </Text>
-            {ranked.length ? (
-              <Text style={{ color: t.muted, fontSize: 12 }}>
-                Green EV clears your bar. Grey is below it. Red means negative EV: the price is worse than fair.
-              </Text>
-            ) : null}
             <View style={styles.filterRow}>
+              <View>
+                <Text style={[styles.count, { color: t.text }]}>
+                  {clearing} +EV {clearing === 1 ? 'pick' : 'picks'}
+                </Text>
+                <Text style={{ color: t.muted, fontSize: 12 }}>
+                  {ranked.length} ranked by EV{lastSeen ? ` · scanned ${ago(lastSeen)}` : ''}
+                </Text>
+              </View>
               <Pressable
                 onPress={() => setFiltersOpen((o) => !o)}
                 accessibilityRole="button"
@@ -136,7 +134,6 @@ export default function EdgesScreen() {
                   Filters{active ? ` (${active})` : ''} {filtersOpen ? '▲' : '▼'}
                 </Text>
               </Pressable>
-              <Text style={{ color: t.muted, fontSize: 13 }}>Sorted by EV</Text>
             </View>
             {filtersOpen ? (
               <View style={[styles.filterBox, { backgroundColor: t.card, borderColor: t.border }]}>
@@ -209,6 +206,7 @@ function Chip({ label, on, onPress }: { label: string; on: boolean; onPress: () 
 }
 
 const styles = StyleSheet.create({
+  count: { fontSize: 18, fontWeight: '800' },
   list: { padding: 12 },
   sep: { height: 10 },
   header: { gap: 10, marginBottom: 12 },

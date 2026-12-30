@@ -102,57 +102,22 @@ export function ScanPanel({ settings, onChange, onScanned }: Props) {
   return (
     <View style={[styles.box, { backgroundColor: t.card, borderColor: t.border }]}>
       <View style={styles.row}>
-        <Text style={[styles.title, { color: t.text }]}>Scan Kalshi</Text>
-        <Text style={{ color: t.muted }}>
-          {creditsLeft !== null ? `${creditsLeft} credits left` : 'credits unknown'}
-        </Text>
-      </View>
-
-      <View style={styles.row}>
         <View style={styles.chips}>
           {ALL_SPORTS.map((s) => {
             const on = settings.scanSports.includes(s);
-            return (
-              <Pressable
-                key={s}
-                onPress={() => toggleSport(s)}
-                disabled={busy}
-                accessibilityRole="button"
-                accessibilityState={{ selected: on }}
-                style={[styles.chip, { backgroundColor: on ? t.accent : t.chip }]}
-              >
-                <Text style={{ color: on ? '#fff' : t.text, fontWeight: '600', fontSize: 13 }}>
-                  {s.toUpperCase()}
-                </Text>
-              </Pressable>
-            );
+            return <Chip key={s} label={s.toUpperCase()} on={on} disabled={busy} onPress={() => toggleSport(s)} />;
           })}
+          <Chip
+            label="Props"
+            on={settings.props}
+            disabled={busy}
+            onPress={() => onChange({ ...settings, props: !settings.props })}
+          />
         </View>
+        <Text style={{ color: t.muted, fontSize: 13 }}>
+          {creditsLeft !== null ? `${creditsLeft} credits` : ''}
+        </Text>
       </View>
-
-      <Text style={{ color: t.text }}>
-        Scans every game left today
-        {games !== null ? ` (${games} ${games === 1 ? 'game' : 'games'})` : ''}, or tomorrow&apos;s once
-        today&apos;s have started.
-      </Text>
-
-      <Pressable
-        onPress={() => onChange({ ...settings, props: !settings.props })}
-        disabled={busy}
-        accessibilityRole="switch"
-        accessibilityState={{ checked: settings.props }}
-        style={styles.row}
-      >
-        <View style={{ flex: 1 }}>
-          <Text style={{ color: t.text }}>Player props for every game</Text>
-          <Text style={{ color: t.muted, fontSize: 12 }}>
-            NBA: points. NFL: passing yards. 1 credit per game.
-          </Text>
-        </View>
-        <View style={[styles.toggle, { backgroundColor: settings.props ? t.accent : t.chip }]}>
-          <View style={[styles.knob, { alignSelf: settings.props ? 'flex-end' : 'flex-start' }]} />
-        </View>
-      </Pressable>
 
       <Pressable
         onPress={scan}
@@ -170,19 +135,32 @@ export function ScanPanel({ settings, onChange, onScanned }: Props) {
               ? 'Scanning…'
               : 'Starting scan…'
             : known
-              ? `Scan now · about ${cost} credits`
-              : `Scan now · ${3 * settings.scanSports.length} credits${settings.props ? ' + 1 per game' : ''}`}
+              ? `Scan ${games ?? ''} ${games === 1 ? 'game' : 'games'} today · ~${cost} credits`
+              : `Scan today's games · ${3 * settings.scanSports.length}${settings.props ? '+' : ''} credits`}
         </Text>
       </Pressable>
 
-      <Text style={{ color: t.muted, fontSize: 12 }}>
-        {tooFew
-          ? 'Not enough credits left this month (20 are kept in reserve).'
-          : 'A sport with no games costs nothing. Nothing is spent until you tap.'}
-      </Text>
+      {tooFew ? (
+        <Text style={{ color: t.warn, fontSize: 12 }}>Not enough credits left this month (20 are kept in reserve).</Text>
+      ) : null}
       {req && !busy ? <ResultLine req={req} /> : null}
       {error ? <Text style={{ color: t.warn, fontSize: 13 }}>{error}</Text> : null}
     </View>
+  );
+}
+
+function Chip({ label, on, disabled, onPress }: { label: string; on: boolean; disabled: boolean; onPress: () => void }) {
+  const t = useTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityState={{ selected: on }}
+      style={[styles.chip, { backgroundColor: on ? t.accent : t.chip }]}
+    >
+      <Text style={{ color: on ? '#fff' : t.text, fontWeight: '600', fontSize: 13 }}>{label}</Text>
+    </Pressable>
   );
 }
 
@@ -192,7 +170,7 @@ function ResultLine({ req }: { req: ScanRequestRow }) {
   if (req.status === 'done') {
     return (
       <Text style={{ color: t.muted, fontSize: 13 }}>
-        Last scan {when}: {req.edges ?? 0} bets found, {req.credits_used ?? 0} credits used.
+        Last scan {when} · {req.credits_used ?? 0} credits used
       </Text>
     );
   }

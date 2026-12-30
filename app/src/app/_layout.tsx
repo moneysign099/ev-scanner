@@ -15,10 +15,10 @@ export default function RootLayout() {
           contentStyle: { backgroundColor: t.bg },
         }}
       >
-        <Stack.Screen name="index" options={{ title: '+EV Bets' }} />
-        <Stack.Screen name="edge/[key]" options={{ title: 'Bet details' }} />
+        <Stack.Screen name="index" options={{ title: 'Kalshi picks' }} />
+        <Stack.Screen name="edge/[key]" options={{ title: 'Pick' }} />
         <Stack.Screen name="settings" options={{ title: 'Settings' }} />
-        <Stack.Screen name="bets" options={{ title: 'My bets' }} />
+        <Stack.Screen name="bets" options={{ title: 'Results' }} />
       </Stack>
     </>
   );
