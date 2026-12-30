@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { fetchScanRequest, fetchScanState, fetchSlate, requestScan } from '@/lib/api';
-import { ago, scanCost } from '@/lib/format';
+import { ago } from '@/lib/format';
+import { PP_MARKETS } from '@/lib/prizepicks';
 import { ALL_SPORTS, type Settings } from '@/lib/settings';
 import { useTheme } from '@/lib/theme';
 import type { ScanRequestRow } from '@/lib/types';
@@ -30,8 +31,9 @@ export function ScanPanel({ settings, onChange, onScanned }: Props) {
   // what a whole-day scan costs: game lines per sport with games, plus props per game
   const known = slate !== null && settings.scanSports.every((s) => s in slate);
   const games = known ? settings.scanSports.reduce((n, s) => n + (slate[s] ?? 0), 0) : null;
-  const withGames = known ? settings.scanSports.filter((s) => (slate[s] ?? 0) > 0).length : settings.scanSports.length;
-  const cost = scanCost(withGames, settings.props ? (games ?? 0) : 0);
+  // PrizePicks scan: 1 credit per prop type per game
+  const typesFor = (s: string) => (PP_MARKETS[s] ?? []).filter((m) => settings.ppMarkets.includes(m.key)).length;
+  const cost = known ? settings.scanSports.reduce((n, s) => n + (slate[s] ?? 0) * typesFor(s), 0) : 0;
   const tooFew = creditsLeft !== null && creditsLeft - cost < 20;
 
   const follow = useCallback(
@@ -84,7 +86,7 @@ export function ScanPanel({ settings, onChange, onScanned }: Props) {
   const scan = async () => {
     setError(null);
     try {
-      const r = await requestScan(settings.scanSports, settings.props);
+      const r = await requestScan(settings.scanSports, settings.ppMarkets);
       setReq(r);
       if (r.status === 'error') return;
       follow(r);
@@ -102,57 +104,16 @@ export function ScanPanel({ settings, onChange, onScanned }: Props) {
   return (
     <View style={[styles.box, { backgroundColor: t.card, borderColor: t.border }]}>
       <View style={styles.row}>
-        <Text style={[styles.title, { color: t.text }]}>Scan Kalshi</Text>
-        <Text style={{ color: t.muted }}>
-          {creditsLeft !== null ? `${creditsLeft} credits left` : 'credits unknown'}
-        </Text>
-      </View>
-
-      <View style={styles.row}>
         <View style={styles.chips}>
           {ALL_SPORTS.map((s) => {
             const on = settings.scanSports.includes(s);
-            return (
-              <Pressable
-                key={s}
-                onPress={() => toggleSport(s)}
-                disabled={busy}
-                accessibilityRole="button"
-                accessibilityState={{ selected: on }}
-                style={[styles.chip, { backgroundColor: on ? t.accent : t.chip }]}
-              >
-                <Text style={{ color: on ? '#fff' : t.text, fontWeight: '600', fontSize: 13 }}>
-                  {s.toUpperCase()}
-                </Text>
-              </Pressable>
-            );
+            return <Chip key={s} label={s.toUpperCase()} on={on} disabled={busy} onPress={() => toggleSport(s)} />;
           })}
         </View>
+        <Text style={{ color: t.muted, fontSize: 13 }}>
+          {creditsLeft !== null ? `${creditsLeft} credits` : ''}
+        </Text>
       </View>
-
-      <Text style={{ color: t.text }}>
-        Scans every game left today
-        {games !== null ? ` (${games} ${games === 1 ? 'game' : 'games'})` : ''}, or tomorrow&apos;s once
-        today&apos;s have started.
-      </Text>
-
-      <Pressable
-        onPress={() => onChange({ ...settings, props: !settings.props })}
-        disabled={busy}
-        accessibilityRole="switch"
-        accessibilityState={{ checked: settings.props }}
-        style={styles.row}
-      >
-        <View style={{ flex: 1 }}>
-          <Text style={{ color: t.text }}>Player props for every game</Text>
-          <Text style={{ color: t.muted, fontSize: 12 }}>
-            NBA: points. NFL: passing yards. 1 credit per game.
-          </Text>
-        </View>
-        <View style={[styles.toggle, { backgroundColor: settings.props ? t.accent : t.chip }]}>
-          <View style={[styles.knob, { alignSelf: settings.props ? 'flex-end' : 'flex-start' }]} />
-        </View>
-      </Pressable>
 
       <Pressable
         onPress={scan}
@@ -170,19 +131,32 @@ export function ScanPanel({ settings, onChange, onScanned }: Props) {
               ? 'Scanning…'
               : 'Starting scan…'
             : known
-              ? `Scan now · about ${cost} credits`
-              : `Scan now · ${3 * settings.scanSports.length} credits${settings.props ? ' + 1 per game' : ''}`}
+              ? `Scan props · ${games ?? 0} ${games === 1 ? 'game' : 'games'} · ~${cost} credits`
+              : `Scan today's props`}
         </Text>
       </Pressable>
 
-      <Text style={{ color: t.muted, fontSize: 12 }}>
-        {tooFew
-          ? 'Not enough credits left this month (20 are kept in reserve).'
-          : 'A sport with no games costs nothing. Nothing is spent until you tap.'}
-      </Text>
+      {tooFew ? (
+        <Text style={{ color: t.warn, fontSize: 12 }}>Not enough credits left this month (20 are kept in reserve).</Text>
+      ) : null}
       {req && !busy ? <ResultLine req={req} /> : null}
       {error ? <Text style={{ color: t.warn, fontSize: 13 }}>{error}</Text> : null}
     </View>
+  );
+}
+
+function Chip({ label, on, disabled, onPress }: { label: string; on: boolean; disabled: boolean; onPress: () => void }) {
+  const t = useTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityState={{ selected: on }}
+      style={[styles.chip, { backgroundColor: on ? t.accent : t.chip }]}
+    >
+      <Text style={{ color: on ? '#fff' : t.text, fontWeight: '600', fontSize: 13 }}>{label}</Text>
+    </Pressable>
   );
 }
 
@@ -192,7 +166,7 @@ function ResultLine({ req }: { req: ScanRequestRow }) {
   if (req.status === 'done') {
     return (
       <Text style={{ color: t.muted, fontSize: 13 }}>
-        Last scan {when}: {req.edges ?? 0} bets found, {req.credits_used ?? 0} credits used.
+        Last scan {when} · {req.credits_used ?? 0} credits used
       </Text>
     );
   }

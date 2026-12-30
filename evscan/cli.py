@@ -214,9 +214,19 @@ def cmd_run_requests(args) -> int:
     from .bets import settle_bets, settle_edges
     k = KalshiClient()
     print(f"{settle_bets(store, k)} bets and {settle_edges(store, k)} flagged bets settled")
+    _settle_pp(store)
     for res in results:
         _print_result(res, args.tz)
     return 0
+
+
+def _settle_pp(store, now=None) -> None:
+    """Grade PrizePicks picks from ESPN box scores (free). Never fails the job."""
+    from .boxscores import settle_pp
+    try:
+        print(f"{settle_pp(store, now=now)} PrizePicks picks graded")
+    except Exception as exc:
+        print(f"PrizePicks grading skipped: {exc}")
 
 
 def cmd_settle(args) -> int:
@@ -228,6 +238,7 @@ def cmd_settle(args) -> int:
     k = KalshiClient()
     print(f"{store.settle_closing_lines(now)} closing lines, {settle_bets(store, k, now)} bets and "
           f"{settle_edges(store, k, now)} flagged bets settled")
+    _settle_pp(store, now)
     key = os.environ.get("ODDS_API_KEY", "")
     if key:                     # free /events call: today's game count for the app
         from .poller import count_slate
@@ -288,7 +299,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--prop-markets", type=int, default=1, metavar="M",
                    help="prop markets per game, points first (default 1)")
     s.add_argument("--horizon", type=float, default=36, help="hours ahead to scan")
-    s.add_argument("--min-edge", type=float, default=2.0, help="minimum EV in percent (default 2)")
+    s.add_argument("--min-edge", type=float, default=1.0, help="minimum EV in percent (default 1)")
     s.add_argument("--devig", choices=["multiplicative", "power"], default="power")
     s.add_argument("--bankroll", type=float, default=1000.0)
     s.add_argument("--kelly", type=float, default=0.25, help="Kelly multiplier (default 0.25)")
@@ -309,7 +320,7 @@ def main(argv: list[str] | None = None) -> int:
         sp.add_argument("--db", help="database URL or SQLite path (default $DATABASE_URL or evscan.db)")
         sp.add_argument("--sports", default="nba,nfl")
         if scan_opts:
-            sp.add_argument("--min-edge", type=float, default=2.0)
+            sp.add_argument("--min-edge", type=float, default=1.0)  # v2.0: 1% bar, more picks
             sp.add_argument("--bankroll", type=float, default=1000.0)
             sp.add_argument("--horizon", type=float, default=36, help="hours ahead to look for games")
             sp.add_argument("--reserve", type=int, default=20, help="credits never to spend")
