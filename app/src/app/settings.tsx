@@ -8,8 +8,8 @@ import { DEFAULT_SETTINGS, loadSettings, saveSettings, type Settings } from '@/l
 import { useTheme } from '@/lib/theme';
 import type { ClvSummary, LastRun } from '@/lib/types';
 
-const ALERT_STEPS = [0.02, 0.03, 0.05];
-const PROP_STEPS = [0.03, 0.05, 0.07, 0.1];
+const ALERT_STEPS = [0.01, 0.02, 0.03, 0.05];
+const PROP_STEPS = [0.01, 0.02, 0.03, 0.05];
 
 export default function SettingsScreen() {
   const t = useTheme();

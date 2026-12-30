@@ -124,3 +124,8 @@ export function signedMoney(x: number): string {
 export function betType(market: string): string {
   return isProp(market) ? 'Player props' : marketName(market) + 's';
 }
+
+// "Sat Dec 27"
+export function shortDate(iso: string): string {
+  return new Date(iso).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+}

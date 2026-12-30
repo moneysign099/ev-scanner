@@ -27,7 +27,7 @@ NOT_TARGETS = {"pinnacle", "betfair_ex_eu", "betfair_ex_uk", "betfair_ex_au", "m
 class ScanConfig:
     sharp_book: str = "pinnacle"
     devig: str = "power"            # multiplicative overrates longshots
-    min_edge: float = 0.02          # 2% EV per $1
+    min_edge: float = 0.01          # 1% EV per $1 (model 2.0; was 2%)
     max_edge: float = 0.20          # above this it is almost always stale or bad data
     max_quote_age: timedelta = timedelta(minutes=10)
     consensus_min_books: int = 3    # fallback fair line when the sharp book is missing
