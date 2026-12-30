@@ -7,7 +7,19 @@ import { useTheme } from '@/lib/theme';
 import type { EdgeRow } from '@/lib/types';
 
 // One PrizePicks pick: More/Less, the player and line, its chance and edge.
-export function PPCard({ edge, slip, rank, star }: { edge: EdgeRow; slip: SlipKey; rank?: number; star?: boolean }) {
+export function PPCard({
+  edge,
+  slip,
+  rank,
+  star,
+  below,
+}: {
+  edge: EdgeRow;
+  slip: SlipKey;
+  rank?: number;
+  star?: boolean;
+  below?: boolean;
+}) {
   const t = useTheme();
   const p = ppPick(edge);
   const e = ppEdge(edge, slip);
@@ -23,8 +35,10 @@ export function PPCard({ edge, slip, rank, star }: { edge: EdgeRow; slip: SlipKe
         <MoreLess more={p.more} />
         <View style={{ flex: 1 }} />
         <View style={styles.right}>
-          <Text style={[styles.edge, { color: e >= 0 ? t.good : t.muted }]}>{pct(e, 1, true)}</Text>
-          <Text style={[styles.small, { color: e >= 0 ? t.good : t.muted }]}>EDGE</Text>
+          <Text style={[styles.edge, { color: e >= 0 && !below ? t.good : t.muted }]}>{pct(e, 1, true)}</Text>
+          <Text style={[styles.small, { color: e >= 0 && !below ? t.good : t.muted }]}>
+            {below ? 'BELOW BAR' : 'EDGE'}
+          </Text>
         </View>
       </View>
       <Text style={[styles.player, { color: t.text }]} numberOfLines={1}>
