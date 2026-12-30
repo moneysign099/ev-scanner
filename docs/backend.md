@@ -43,7 +43,7 @@ Tables, views and access rules are created on the first run.
 | Command | What it does |
 | --- | --- |
 | `evscan run-requests` | Answers pending scan requests from the app with one scan |
-| `evscan settle` | Grades PrizePicks picks from ESPN box scores, and Kalshi picks and logged bets from Kalshi's results. Free |
+| `evscan settle` | Grades PrizePicks picks from ESPN box scores, checks their closing-line move on Kalshi, and grades Kalshi picks and logged bets from Kalshi's results. Free |
 | `evscan poll` | Runs one scan, spacing paid scans across the month (`--force` skips the wait) |
 | `evscan request` | Queues a scan request, as the app does |
 | `evscan report` | Shows live edges and closing-line value |

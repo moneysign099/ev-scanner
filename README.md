@@ -20,13 +20,17 @@ Native (Expo). It runs on free tiers.
 
 - Prices player props (such as NBA points and rebounds, and NFL passing yards
   and receptions) for every game left in the day.
-- Suggests the strongest 5 or 6 picks for a Flex slip, one per player and from
-  more than one game, then lists every other prop above the chosen edge.
+- Builds a 5- or 6-pick Flex slip only when every pick clears the bar on its own,
+  with one pick per player and at most two per game. It suggests an entry of 0.1%
+  to 0.3% of bankroll, then lists every other prop above the chosen edge.
 - Lists PrizePicks' alternate lines (goblins and demons) separately by chance to
   hit, because the odds feed doesn't include their payouts.
 - Scans only when asked, and shows the cost in odds-API credits first.
 - Grades every pick it stores from public box scores, whether or not it was
   played, so the model has a full track record.
+- Checks whether the market moved toward each pick by game time, using Kalshi's
+  player markets. That shows whether picks are any good sooner than wins and
+  losses do.
 
 ## How it works
 
@@ -37,6 +41,7 @@ flowchart LR
   GA --> Py[Python scanner]
   Odds[The Odds API] --> Py
   ESPN[ESPN box scores] --> Py
+  Kalshi[Kalshi closing prices] --> Py
   Py -->|ranked picks, results| DB
   DB --> App
 ```
@@ -57,7 +62,8 @@ flowchart LR
    0.4x needs each pick to hit about 54.25% of the time. That figure treats the
    picks as independent.
 6. **Grade.** A scheduled job settles picks from ESPN's box scores. Players who
-   didn't play are void ([boxscores.py](evscan/boxscores.py)).
+   didn't play are void ([boxscores.py](evscan/boxscores.py)). It also records the
+   closing-line move ([pp_clv.py](evscan/pp_clv.py)).
 
 ## Results so far
 
@@ -112,6 +118,8 @@ server, plus a type check and lint of the app.
 
 - Everything rests on the sportsbooks' fair chance being right about lines that
   PrizePicks sets. Only more results can confirm that.
+- Picks in the same game can win or lose together. That hasn't been measured, so
+  slip values treat picks as independent.
 - Payouts can differ by lineup and state, which changes the break-even.
 - Sportsbook prices arrive through The Odds API and can lag.
 - Each stat uses one fixed spread of outcomes for every player.

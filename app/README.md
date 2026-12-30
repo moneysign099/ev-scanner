@@ -9,8 +9,9 @@ Screens:
   prop above the minimum edge, with filters in a dropdown. Goblins and demons are
   listed separately by chance to hit. **Scan props** shows
   its credit cost first and is the only thing that spends Odds API credits.
-- **Results**: every graded and pending pick, played or not.
-- **Settings**: slip type, prop types to scan, and the last scan.
+- **Results**: every graded and pending pick, played or not, and how often picks
+  beat the closing line.
+- **Settings**: slip type, bankroll, prop types to scan, and the last scan.
 
 Without Supabase settings the app runs on bundled sample data.
 
