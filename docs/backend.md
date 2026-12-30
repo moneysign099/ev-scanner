@@ -9,6 +9,9 @@ echo "ODDS_API_KEY=your-key" > .env      # free key at https://the-odds-api.com
 
 `.env` is gitignored. Kalshi market data needs no key.
 
+The commands below run the Kalshi scanner (version 1). PrizePicks scans start
+from the app and are answered by `evscan run-requests`.
+
 ```bash
 python -m evscan                               # live NBA and NFL game lines
 python -m evscan --props 3                     # plus player props for the next 3 games
@@ -19,8 +22,8 @@ python -m evscan --log-csv edges.csv           # append every edge found
 python -m evscan kalshi-series                 # list Kalshi sports series tickers
 ```
 
-A scan costs 3 Odds API credits per sport with games, plus 1 per game for each
-player prop market. Kalshi rows show the contract to buy (`YES` or `NO`, ticker,
+A PrizePicks scan costs 1 Odds API credit per prop type per game. A Kalshi scan
+costs 3 credits per sport with games, plus 1 per game for each prop market. Kalshi rows show the contract to buy (`YES` or `NO`, ticker,
 ask price, contracts available); their odds include the taker fee.
 
 | Column | Meaning |
@@ -39,7 +42,7 @@ Tables, views and access rules are created on the first run.
 | Command | What it does |
 | --- | --- |
 | `evscan run-requests` | Answers pending scan requests from the app with one scan |
-| `evscan settle` | Grades flagged picks and logged bets from Kalshi's results, free |
+| `evscan settle` | Grades PrizePicks picks from ESPN box scores, and Kalshi picks and logged bets from Kalshi's results. Free |
 | `evscan poll` | Runs one scan, spacing paid scans across the month (`--force` skips the wait) |
 | `evscan request` | Queues a scan request, as the app does |
 | `evscan report` | Shows live edges and closing-line value |

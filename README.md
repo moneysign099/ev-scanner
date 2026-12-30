@@ -1,31 +1,30 @@
 # EV Scanner
 
-A mobile app that looks for mispriced NBA and NFL contracts on
-[Kalshi](https://kalshi.com), a regulated prediction market. It estimates each
-contract's fair probability from Pinnacle's sportsbook odds, compares that with
-Kalshi's price after fees, and ranks every contract by expected value (EV).
+A mobile app that finds NBA and NFL player props on
+[PrizePicks](https://www.prizepicks.com) that look more likely to hit than their
+payout requires. It estimates each pick's fair chance from sportsbook odds,
+compares that with the slip's break-even, and ranks every prop by edge.
 
 [![tests](https://github.com/moneysign099/ev-scanner/actions/workflows/test.yml/badge.svg)](https://github.com/moneysign099/ev-scanner/actions/workflows/test.yml)
 
-| Ranked feed | Bet details |
+| Ranked picks | Slip and prop settings |
 | --- | --- |
-| <img src="docs/images/feed.png" width="300" alt="Feed of contracts ranked by EV, with a scan button showing its credit cost"> | <img src="docs/images/bet-details.png" width="300" alt="Bet details: which side to buy, the price, and a form to log the bet"> |
+| <img src="docs/images/feed.png" width="300" alt="Picks ranked by edge, with a scan button showing its credit cost"> | <img src="docs/images/settings.png" width="300" alt="Settings: slip type with its break-even, and which prop types to scan"> |
 
-*Screens show the app's bundled sample data.*
+*Screens show the app's bundled sample data, not real lines.*
 
 **Stack:** Python, PostgreSQL (Supabase), GitHub Actions, TypeScript, React
 Native (Expo). It runs on free tiers.
 
 ## What it does
 
-- Prices game winners, spreads, totals and player props (NBA points, NFL
-  passing yards) for every game left in the day.
-- Shows the side to buy, the price, the EV after Kalshi's fee and a suggested
-  stake (quarter Kelly, capped at 2% of bankroll).
+- Prices player props (such as NBA points and rebounds, and NFL passing yards
+  and receptions) for every game left in the day.
+- Suggests the strongest 5 or 6 picks for a Flex slip, one per player and from
+  more than one game, then lists every other prop above the chosen edge.
 - Scans only when asked, and shows the cost in odds-API credits first.
-- Grades every pick it flags from Kalshi's official results, whether or not a
-  bet was placed, so the model has a full track record.
-- Logs placed bets and settles them automatically.
+- Grades every pick it stores from public box scores, whether or not it was
+  played, so the model has a full track record.
 
 ## How it works
 
@@ -35,52 +34,55 @@ flowchart LR
   DB -->|trigger| GA[GitHub Actions]
   GA --> Py[Python scanner]
   Odds[The Odds API] --> Py
-  Kalshi[Kalshi API] --> Py
+  ESPN[ESPN box scores] --> Py
   Py -->|ranked picks, results| DB
   DB --> App
 ```
 
-1. **Request.** Tapping **Scan now** adds a database row. A trigger starts the
+1. **Request.** Tapping **Scan props** adds a database row. A trigger starts the
    Python job, which skips the scan if it would leave fewer than 20 credits.
-2. **Match.** Kalshi and the sportsbooks name teams differently ("Los Angeles
-   L" and "Los Angeles Lakers"), so games are paired by name words and start
-   time ([match.py](evscan/match.py)).
-3. **Remove the margin.** A book's two prices imply probabilities that add up to
+2. **Remove the margin.** A book's two prices imply probabilities that add up to
    more than 100%. The power method scales them back to a fair probability
    ([odds.py](evscan/odds.py)).
-4. **Move to Kalshi's strike.** Pinnacle quotes one main line, while Kalshi
-   lists many strikes. A distribution fitted to Pinnacle's line gives the chance
-   at nearby strikes: normal for NBA spreads and all totals, a normal weighted
-   toward common margins such as 3 and 7 for NFL spreads, and negative binomial
-   for player stats ([model.py](evscan/model.py)). Strikes more than about 1
-   point away (5% for yardage props) are skipped.
-5. **Rank.** `EV = fair probability / (price + fee) - 1`, where the fee is
-   `0.07 x price x (1 - price)`. Stale quotes and EV above 20%, which is almost
-   always bad data, are dropped ([scan.py](evscan/scan.py)).
-6. **Grade.** An hourly job settles picks from Kalshi's results
-   ([bets.py](evscan/bets.py)).
+3. **Find the fair chance.** Pinnacle's price is used when it has the prop,
+   otherwise the average of at least two other books
+   ([prizepicks.py](evscan/prizepicks.py)).
+4. **Move to PrizePicks' line.** When a book's line differs a little, a negative
+   binomial distribution fitted to it gives the chance at PrizePicks' line
+   ([model.py](evscan/model.py)). Lines more than about 1 point away (5% for
+   yardage) are skipped.
+5. **Rank.** `edge = fair chance - break-even`. A 5-pick Flex paying 10x, 2x and
+   0.4x needs each pick to hit about 54.25% of the time. That figure treats the
+   picks as independent.
+6. **Grade.** A scheduled job settles picks from ESPN's box scores. Players who
+   didn't play are void ([boxscores.py](evscan/boxscores.py)).
 
 ## Results so far
 
-**It is not proven to make money.** The first 45 graded picks (December 16 to
-20, 2026) went 19-26, a loss of 7.4 units at 1 unit each. That sample is too
-small to settle the question either way: confirming a 3% edge from results alone
-would take roughly 8,700 bets. The pricing rules changed on December 25 and 26,
-so later picks are judged separately.
+**It is not proven to make money.** The PrizePicks version launched on December
+30, 2026 and doesn't have a meaningful record yet.
+
+Version 1 priced contracts on Kalshi, a prediction market, the same way. Its
+first 45 graded picks (December 16 to 20, 2026) went 19-26, a loss of 7.4 units
+at 1 unit each. That sample is too small to settle the question either way:
+confirming a 3% edge from results alone would take roughly 8,700 bets. That
+version is kept on the
+[`release/v1.0`](https://github.com/moneysign099/ev-scanner/tree/release/v1.0)
+branch, and its scanner still runs from the command line.
 
 What the testing changed:
 
-- **NFL spreads:** compared with Kalshi's closing prices, a smooth curve was off
-  by 3 cents or more on 20% of 66 held-out contracts. Weighting the common
-  margins brought that to 0%. It removes false edges, but doesn't show the
-  remaining ones are profitable.
+- **Spread of player stats:** checked against Kalshi's closing prices, NBA points
+  and NFL passing yards varied more than the model assumed, so both were widened.
+  The other prop types haven't been checked this way.
 - **NBA points projection, not shipped:** a model built on minutes and injuries
   was backtested on 7,257 contracts from 160 games. It predicted results worse
   than Kalshi's closing prices (log loss 0.534 against 0.522), so it was left out.
 
 ## Try it
 
-The scanner's demo needs Python 3.10+ and no API key:
+The demo runs the Kalshi scanner on sample data. It needs Python 3.10+ and no
+API key:
 
 ```bash
 git clone https://github.com/moneysign099/ev-scanner && cd ev-scanner
@@ -102,17 +104,15 @@ Live scans, the database and deployment are covered in
 ## Tests
 
 Every pull request runs the Python tests against SQLite and a real Postgres
-server, plus a type check and lint of the app. Team matching is tested on a
-snapshot of real odds and Kalshi markets from December 16, 2026.
+server, plus a type check and lint of the app.
 
 ## Known limits
 
-- Everything rests on Pinnacle's fair price being closer to the truth than
-  Kalshi's by more than the fee. Only more results can confirm that.
-- Pinnacle's prices arrive through The Odds API and can lag.
-- Every game in a sport uses the same spread of outcomes.
-- Closing-line value (whether a pick beat the final price) only means something
-  when a second scan runs close to game time.
+- Everything rests on the sportsbooks' fair chance being right about lines that
+  PrizePicks sets. Only more results can confirm that.
+- Payouts can differ by lineup and state, which changes the break-even.
+- Sportsbook prices arrive through The Odds API and can lag.
+- Each stat uses one fixed spread of outcomes for every player.
 - It is a single-user app with no login yet.
 
 ## How it was built
