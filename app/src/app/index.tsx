@@ -74,7 +74,7 @@ export default function EdgesScreen() {
   // model's strongest picks below it (labelled), so a scan never comes back empty
   const ranked = inFilters;
   const clearing = ranked.filter(clears).length;
-  // filters that differ from the defaults (all sports, all bets, 2%+)
+  // filters that differ from the defaults (all sports, all bets, 1%+)
   const active = (sport ? 1 : 0) + (kind !== 'all' ? 1 : 0) + (settings.minEv !== DEFAULT_SETTINGS.minEv ? 1 : 0);
   const lastSeen = edges.reduce<string | null>(
     (m, e) => (m === null || e.last_seen_at > m ? e.last_seen_at : m),

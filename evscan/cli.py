@@ -288,7 +288,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--prop-markets", type=int, default=1, metavar="M",
                    help="prop markets per game, points first (default 1)")
     s.add_argument("--horizon", type=float, default=36, help="hours ahead to scan")
-    s.add_argument("--min-edge", type=float, default=2.0, help="minimum EV in percent (default 2)")
+    s.add_argument("--min-edge", type=float, default=1.0, help="minimum EV in percent (default 1)")
     s.add_argument("--devig", choices=["multiplicative", "power"], default="power")
     s.add_argument("--bankroll", type=float, default=1000.0)
     s.add_argument("--kelly", type=float, default=0.25, help="Kelly multiplier (default 0.25)")
@@ -309,7 +309,7 @@ def main(argv: list[str] | None = None) -> int:
         sp.add_argument("--db", help="database URL or SQLite path (default $DATABASE_URL or evscan.db)")
         sp.add_argument("--sports", default="nba,nfl")
         if scan_opts:
-            sp.add_argument("--min-edge", type=float, default=2.0)
+            sp.add_argument("--min-edge", type=float, default=1.0)  # v2.0: 1% bar, more picks
             sp.add_argument("--bankroll", type=float, default=1000.0)
             sp.add_argument("--horizon", type=float, default=36, help="hours ahead to look for games")
             sp.add_argument("--reserve", type=int, default=20, help="credits never to spend")

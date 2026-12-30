@@ -22,6 +22,8 @@ type Item = {
 };
 
 const SHOWN = 15;
+// Model 2.0 (1% bar, new layout) went live here; earlier picks are version 1.0.
+const V2_START = '2026-12-30T03:00:00Z';
 
 function fromPick(e: EdgeRow): Item {
   return {
@@ -55,6 +57,7 @@ export default function LogScreen() {
   const t = useTheme();
   const [tab, setTab] = useState<'picks' | 'mine'>('picks');
   const [allPicks, setAllPicks] = useState(false);
+  const [allTime, setAllTime] = useState(false);
   const [graded, setGraded] = useState<EdgeRow[]>([]);
   const [waiting, setWaiting] = useState<EdgeRow[]>([]);
   const [bets, setBets] = useState<BetRow[]>([]);
@@ -82,11 +85,15 @@ export default function LogScreen() {
   );
 
   // Scanned picks: by default only those that cleared the EV bar.
-  const keep = (e: EdgeRow) => e.book === 'kalshi' && e.kalshi_ticker && (allPicks || e.tier !== 'best');
+  const keep = (e: EdgeRow) =>
+    e.book === 'kalshi' &&
+    e.kalshi_ticker &&
+    (allPicks || e.tier !== 'best') &&
+    (allTime || e.first_seen_at >= V2_START);
   const items =
     tab === 'picks'
       ? [...waiting.filter(keep), ...graded.filter(keep)].map(fromPick)
-      : bets.map(fromBet);
+      : bets.filter((b) => allTime || b.created_at >= V2_START).map(fromBet);
   const won = items.filter((i) => i.outcome === 'won');
   const lost = items.filter((i) => i.outcome === 'lost');
   const open = items.filter((i) => i.outcome === 'pending');
@@ -127,13 +134,13 @@ export default function LogScreen() {
           <Text style={{ color: t.no, fontWeight: '700' }}>{lost.length} lost</Text>
           {open.length ? `  ·  ${open.length} waiting` : ''}
         </Text>
-        {tab === 'picks' ? (
-          <Pressable onPress={() => setAllPicks((a) => !a)} accessibilityRole="switch" style={styles.scope}>
-            <Text style={{ color: t.accent, fontWeight: '600', fontSize: 13 }}>
-              {allPicks ? 'Showing every scanned pick · show only +EV picks' : 'Showing +EV picks · include below-bar picks'}
-            </Text>
-          </Pressable>
-        ) : null}
+        <View style={styles.scopes}>
+          <ScopeChip label="Model 2.0" on={!allTime} onPress={() => setAllTime(false)} />
+          <ScopeChip label="All time" on={allTime} onPress={() => setAllTime(true)} />
+          {tab === 'picks' ? (
+            <ScopeChip label="+ below bar" on={allPicks} onPress={() => setAllPicks((a) => !a)} />
+          ) : null}
+        </View>
       </View>
 
       {!items.length && !loading ? (
@@ -155,6 +162,20 @@ export default function LogScreen() {
         </Text>
       ) : null}
     </ScrollView>
+  );
+}
+
+function ScopeChip({ label, on, onPress }: { label: string; on: boolean; onPress: () => void }) {
+  const t = useTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityState={{ selected: on }}
+      style={[styles.chip, { backgroundColor: on ? t.accent : t.chip }]}
+    >
+      <Text style={{ color: on ? '#fff' : t.text, fontWeight: '600', fontSize: 12 }}>{label}</Text>
+    </Pressable>
   );
 }
 
@@ -232,7 +253,8 @@ const styles = StyleSheet.create({
   tab: { flex: 1, alignItems: 'center', paddingVertical: 8, borderRadius: 8 },
   hero: { borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, padding: 18, alignItems: 'center' },
   rate: { fontSize: 44, fontWeight: '800', fontVariant: ['tabular-nums'] },
-  scope: { marginTop: 10 },
+  scopes: { flexDirection: 'row', gap: 6, marginTop: 12 },
+  chip: { borderRadius: 14, paddingHorizontal: 10, paddingVertical: 5 },
   section: { gap: 8 },
   h: { fontSize: 12, fontWeight: '700', letterSpacing: 0.6 },
   list: { borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },

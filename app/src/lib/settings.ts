@@ -8,24 +8,33 @@ export type Settings = {
   scanSports: string[]; // what "Scan now" asks for
   props: boolean; // player props for every game in the scan (1 credit per game)
   propMinEv: number; // player props need at least this EV to show
+  version?: number; // settings format; 2 = model 2.0 (1% bar)
 };
 
 const KEY = 'ev-scanner/settings';
 // The sports the app scans and shows (NBA and NFL only; past NHL results stay in My bets).
 export const ALL_SPORTS = ['nba', 'nfl'];
 export const DEFAULT_SETTINGS: Settings = {
-  minEv: 0.02,
+  minEv: 0.01,
   books: null,
   alerts: false,
   scanSports: ALL_SPORTS,
   props: true,
-  propMinEv: 0.05,
+  propMinEv: 0.01,
+  version: 2,
 };
 
 export async function loadSettings(): Promise<Settings> {
   const raw = await AsyncStorage.getItem(KEY);
   if (!raw) return DEFAULT_SETTINGS;
-  const s: Settings = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+  const saved = JSON.parse(raw);
+  // Model 2.0 (Dec 30) moved every bar to 1%: older saved bars are reset once.
+  if ((saved.version ?? 1) < 2) {
+    delete saved.minEv;
+    delete saved.propMinEv;
+    saved.version = 2;
+  }
+  const s: Settings = { ...DEFAULT_SETTINGS, ...saved };
   const sports = s.scanSports.filter((x) => ALL_SPORTS.includes(x));
   return { ...s, scanSports: sports.length ? sports : ALL_SPORTS };
 }
