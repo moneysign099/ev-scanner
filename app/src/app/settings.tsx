@@ -1,15 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { fetchStats, isDemo, savePushToken } from '@/lib/api';
+import { fetchStats } from '@/lib/api';
 import { ago } from '@/lib/format';
-import { registerForPush } from '@/lib/push';
 import { PP_MARKETS, SLIPS, type SlipKey } from '@/lib/prizepicks';
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, type Settings } from '@/lib/settings';
 import { useTheme } from '@/lib/theme';
 import type { LastRun } from '@/lib/types';
 
-const ALERT_STEPS = [0.01, 0.02, 0.03, 0.05];
 
 export default function SettingsScreen() {
   const t = useTheme();
@@ -30,28 +28,6 @@ export default function SettingsScreen() {
     setSettings(next);
     saveSettings(next);
   };
-
-  const applyAlerts = useCallback(
-    async (next: Settings) => {
-      setSettings(next);
-      await saveSettings(next);
-      if (!next.alerts) {
-        setMessage('Alerts are off on this phone.');
-        return;
-      }
-      try {
-        const token = await registerForPush();
-        await savePushToken(token, next.alertMinEv ?? next.minEv);
-        setMessage(isDemo ? 'Alerts need live data to be connected.' : 'Alerts are on.');
-      } catch (e) {
-        const reverted = { ...next, alerts: false };
-        setSettings(reverted);
-        await saveSettings(reverted);
-        setMessage(e instanceof Error ? e.message : String(e));
-      }
-    },
-    [],
-  );
 
   return (
     <ScrollView contentContainerStyle={styles.pad}>
@@ -113,30 +89,8 @@ export default function SettingsScreen() {
         ))}
       </View>
 
-      <Text style={[styles.h, { color: t.text }]}>Push alerts</Text>
-      <View style={[styles.box, { backgroundColor: t.card, borderColor: t.border }]}>
-        <View style={styles.kv}>
-          <Text style={{ color: t.text, fontSize: 16 }}>Alert me about new picks</Text>
-          <Switch value={settings.alerts} onValueChange={(v) => applyAlerts({ ...settings, alerts: v })} />
-        </View>
-        <Text style={{ color: t.muted }}>Only picks with at least this much edge:</Text>
-        <View style={styles.steps}>
-          {ALERT_STEPS.map((v) => {
-            const on = (settings.alertMinEv ?? settings.minEv) === v;
-            return (
-              <Pressable
-                key={v}
-                onPress={() => applyAlerts({ ...settings, alertMinEv: v })}
-                style={[styles.step, { backgroundColor: on ? t.accent : t.chip }]}
-              >
-                <Text style={{ color: on ? '#fff' : t.text, fontWeight: '600' }}>{v * 100}%+</Text>
-              </Pressable>
-            );
-          })}
-        </View>
-        {message ? <Text style={{ color: t.muted }}>{message}</Text> : null}
-      </View>
-
+      {/* Push alerts are hidden until PrizePicks scans send them (needs a development build). */}
+      {message ? <Text style={{ color: t.warn }}>{message}</Text> : null}
       <Text style={[styles.h, { color: t.text }]}>Last scan</Text>
       <View style={[styles.box, { backgroundColor: t.card, borderColor: t.border }]}>
         <Row label="When" value={lastRun ? ago(lastRun.started_at) : '-'} />
