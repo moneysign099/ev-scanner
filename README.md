@@ -21,8 +21,8 @@ Native (Expo). It runs on free tiers.
 - Prices player props (such as NBA points and rebounds, and NFL passing yards
   and receptions) for every game left in the day.
 - Builds a 5- or 6-pick Flex slip only when every pick clears the bar on its own,
-  with one pick per player and at most two per game. It suggests an entry of 0.1%
-  to 0.3% of bankroll, then lists every other prop above the chosen edge.
+  with one pick per player and at most two per NFL game. It suggests an entry of
+  0.1% to 0.3% of bankroll, then lists every other prop above the chosen edge.
 - Lists PrizePicks' alternate lines (goblins and demons) separately by chance to
   hit, because the odds feed doesn't include their payouts.
 - Scans only when asked, and shows the cost in odds-API credits first.
@@ -59,8 +59,9 @@ flowchart LR
    ([model.py](evscan/model.py)). Lines more than about 1 point away (5% for
    yardage) are skipped.
 5. **Rank.** `edge = fair chance - break-even`. A 5-pick Flex paying 10x, 2x and
-   0.4x needs each pick to hit about 54.25% of the time. That figure treats the
-   picks as independent.
+   0.4x needs each pick to hit about 54.25% of the time, if the picks are
+   independent. When a slip holds picks that tend to split, its expected return is
+   lowered to account for it ([correlation.ts](app/src/lib/correlation.ts)).
 6. **Grade.** A scheduled job settles picks from ESPN's box scores. Players who
    didn't play are void ([boxscores.py](evscan/boxscores.py)). It also records the
    closing-line move ([pp_clv.py](evscan/pp_clv.py)).
@@ -83,6 +84,9 @@ What the testing changed:
 - **Spread of player stats:** checked against Kalshi's closing prices, NBA points
   and NFL passing yards varied more than the model assumed, so both were widened.
   The other prop types haven't been checked this way.
+- **Picks in the same game:** in box scores from 491 NBA and 240 NFL games, picks
+  on different NBA players were close to independent. NFL quarterbacks and their
+  receivers tended to hit together, which is why NFL picks are limited per game.
 - **NBA points projection, not shipped:** a model built on minutes and injuries
   was backtested on 7,257 contracts from 160 games. It predicted results worse
   than Kalshi's closing prices (log loss 0.534 against 0.522), so it was left out.
@@ -118,8 +122,8 @@ server, plus a type check and lint of the app.
 
 - Everything rests on the sportsbooks' fair chance being right about lines that
   PrizePicks sets. Only more results can confirm that.
-- Picks in the same game can win or lose together. That hasn't been measured, so
-  slip values treat picks as independent.
+- The odds feed doesn't say which team a player is on, so same-game picks are
+  assumed to be linked in whichever way is worse for the slip.
 - The closing-line check is new and hasn't graded real picks yet.
 - Payouts can differ by lineup and state, which changes the break-even.
 - Sportsbook prices arrive through The Odds API and can lag.
