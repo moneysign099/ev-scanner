@@ -147,6 +147,13 @@ export default function LogScreen() {
       <Section title="Waiting on results" items={open} onChanged={load} />
       <Section title="Won" items={won} onChanged={load} />
       <Section title="Lost" items={lost} onChanged={load} />
+
+      {decided ? (
+        <Text style={{ color: t.muted, fontSize: 12, textAlign: 'center' }}>
+          Luck swamps the edge here for a long time: confirming a 3% edge from results alone takes roughly 8,700
+          bets. Beating the closing price shows it much sooner.
+        </Text>
+      ) : null}
     </ScrollView>
   );
 }
