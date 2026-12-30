@@ -6,7 +6,7 @@ import { BuyTag } from '@/components/BuyTag';
 import { MoreLess } from '@/components/MoreLess';
 import { deleteBet, fetchBets, fetchModelRecord, fetchPendingPicks, setBetResult } from '@/lib/api';
 import { kalshiQuestion, pct, shortDate, signedMoney } from '@/lib/format';
-import { isPP, ppPick } from '@/lib/prizepicks';
+import { isAlt, isPP, ppPick } from '@/lib/prizepicks';
 import { useTheme } from '@/lib/theme';
 import type { BetResult, BetRow, EdgeRow } from '@/lib/types';
 
@@ -37,7 +37,9 @@ function fromPick(e: EdgeRow): Item {
       price: null,
       more: p.more,
       question: `${p.player} ${p.more ? 'more' : 'less'} than ${p.line} ${p.unit}`,
-      meta: `PrizePicks · ${e.sport.toUpperCase()} · ${shortDate(e.commence_time)} · scanned at ${pct(e.fair_prob, 1)} to hit (${pct(e.ev, 1, true)} edge)`,
+      meta: isAlt(e)
+        ? `PrizePicks ${e.tier} · ${e.sport.toUpperCase()} · ${shortDate(e.commence_time)} · scanned at ${pct(e.fair_prob, 0)} to hit`
+        : `PrizePicks · ${e.sport.toUpperCase()} · ${shortDate(e.commence_time)} · scanned at ${pct(e.fair_prob, 1)} to hit (${pct(e.ev, 1, true)} edge)`,
       outcome: (e.result as Item['outcome']) ?? 'pending',
     };
   }
@@ -101,7 +103,7 @@ export default function LogScreen() {
 
   // Scanned picks: by default only those that cleared the EV bar.
   const keep = (e: EdgeRow) =>
-    (isPP(e) ? allPicks || e.ev >= 0.01 : !!e.kalshi_ticker && (allPicks || e.tier !== 'best')) &&
+    (isPP(e) ? (allPicks && !isAlt(e)) || (!isAlt(e) && e.ev >= 0.01) : !!e.kalshi_ticker && (allPicks || e.tier !== 'best')) &&
     (allTime || e.first_seen_at >= V2_START);
   const items =
     tab === 'picks'

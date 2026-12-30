@@ -46,6 +46,8 @@ const LABEL: Record<string, string> = Object.fromEntries(
 );
 
 export const isPP = (e: { book: string }) => e.book === 'prizepicks';
+// Goblins (lower line) and demons (higher line): More only, different payout.
+export const isAlt = (e: { tier?: string | null }) => e.tier === 'goblin' || e.tier === 'demon';
 
 // "Zion Williamson Over" -> { player, more }
 export function ppPick(e: EdgeRow): { player: string; more: boolean; line: number; unit: string; label: string } {

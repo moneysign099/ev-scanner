@@ -2,16 +2,18 @@ import { Link, Stack, useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 
+import { AltCard } from '@/components/AltCard';
 import { PPCard } from '@/components/PPCard';
 import { ScanPanel } from '@/components/ScanPanel';
 import { fetchLiveEdges, isDemo } from '@/lib/api';
 import { ago } from '@/lib/format';
-import { PP_MARKETS, SLIPS, bestSlip, isPP, ppEdge } from '@/lib/prizepicks';
+import { PP_MARKETS, SLIPS, bestSlip, isAlt, isPP, ppEdge } from '@/lib/prizepicks';
 import { ALL_SPORTS, DEFAULT_SETTINGS, loadSettings, saveSettings, type Settings } from '@/lib/settings';
 import { useTheme } from '@/lib/theme';
 import type { EdgeRow } from '@/lib/types';
 
 const MIN_EDGE_STEPS = [0.01, 0.02, 0.03];
+const ALT_SHOWN = 8;
 const REFRESH_MS = 60_000; // reads saved results only; never spends odds credits
 
 export default function PicksScreen() {
@@ -21,6 +23,7 @@ export default function PicksScreen() {
   const [sport, setSport] = useState<string | null>(null);
   const [stat, setStat] = useState<string | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [altAll, setAltAll] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -58,8 +61,12 @@ export default function PicksScreen() {
     [edges],
   );
   // every prop with at least the minimum edge, strongest first
+  const inView = (e: EdgeRow) => (!sport || e.sport === sport) && (!stat || e.market === stat);
+  const alts = edges.filter((e) => isAlt(e) && inView(e)).sort((a, b) => b.fair_prob - a.fair_prob);
+  const goblins = alts.filter((e) => e.tier === 'goblin');
+  const demons = alts.filter((e) => e.tier === 'demon');
   const strong = edges
-    .filter((e) => ppEdge(e, slip) >= minEdge && (!sport || e.sport === sport) && (!stat || e.market === stat))
+    .filter((e) => !isAlt(e) && ppEdge(e, slip) >= minEdge && (!sport || e.sport === sport) && (!stat || e.market === stat))
     .sort((a, b) => b.fair_prob - a.fair_prob);
   const best = bestSlip(strong, slip, minEdge);
   const bestKeys = new Set(best.map((e) => e.edge_key));
@@ -171,6 +178,30 @@ export default function PicksScreen() {
             ) : null}
           </View>
         }
+        ListFooterComponent={
+          alts.length ? (
+            <View style={styles.alts}>
+              <Text style={[styles.sectionTitle, { color: t.muted }]}>GOBLINS &amp; DEMONS · {alts.length}</Text>
+              <Text style={{ color: t.muted, fontSize: 12 }}>
+                PrizePicks&apos; alt lines, More only. They pay differently from standard picks and our data
+                doesn&apos;t include their payouts, so they&apos;re listed by chance to hit, not ranked by edge. Check
+                the payout in PrizePicks before adding one.
+              </Text>
+              {[...goblins.slice(0, altAll ? undefined : ALT_SHOWN), ...demons.slice(0, altAll ? undefined : ALT_SHOWN / 2)].map(
+                (e) => (
+                  <AltCard key={e.edge_key} edge={e} />
+                ),
+              )}
+              {goblins.length > ALT_SHOWN || demons.length > ALT_SHOWN / 2 ? (
+                <Pressable onPress={() => setAltAll((a) => !a)} accessibilityRole="button">
+                  <Text style={{ color: t.accent, fontWeight: '600' }}>
+                    {altAll ? 'Show fewer' : `Show all ${goblins.length} goblins and ${demons.length} demons`}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : undefined
+        }
         ListEmptyComponent={
           loading || best.length ? undefined : (
             <Text style={[styles.empty, { color: t.muted }]}>
@@ -212,6 +243,7 @@ const styles = StyleSheet.create({
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16 },
   best: { gap: 10 },
+  alts: { gap: 10, marginTop: 18 },
   sectionTitle: { fontSize: 12, fontWeight: '800', letterSpacing: 0.6, marginTop: 6 },
   empty: { textAlign: 'center', marginTop: 40 },
 });

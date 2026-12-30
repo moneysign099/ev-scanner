@@ -173,6 +173,7 @@ def pp_poll(store: Store, odds: OddsApiClient, sports: list[str], markets: list[
     today's have started). Costs 1 credit per prop market per game."""
     from .prizepicks import DEFAULT_MARKETS, PP_MARKETS, estimate_pp_cost, run_pp_scan
     now = now or datetime.now(timezone.utc)
+    alt = "alt_lines" in markets             # the app's switch for goblins and demons
     by_sport = {s: [m for m in markets if m in PP_MARKETS.get(s, [])] or DEFAULT_MARKETS.get(s, [])
                 for s in sports}
     req = ScanRequest(sports=sports, horizon=end_of_day(now) - now)
@@ -184,20 +185,23 @@ def pp_poll(store: Store, odds: OddsApiClient, sports: list[str], markets: list[
     active = [s for s, n in counts.items() if n]
     if not active:
         return _skip(store, now, "no NBA or NFL games left today or tomorrow")
-    cost = estimate_pp_cost(counts, by_sport)
+    cost = estimate_pp_cost(counts, by_sport, alt)
     left = _left(odds)
     if left is not None and left - cost < reserve_credits:
         return _skip(store, now, f"credit reserve reached ({left} left, this scan needs ~{cost})")
     run_id = store.start_run(now, active)
     try:
-        res = run_pp_scan(odds, active, now + req.horizon, by_sport, now=now)
+        res = run_pp_scan(odds, active, now + req.horizon, by_sport, now=now, alt=alt)
     except Exception as exc:
         store.finish_run(run_id, "error", datetime.now(timezone.utc), note=str(exc)[:300])
         raise
     store.upsert_edges(run_id, res.edges, now)
+    for kind in ("goblin", "demon"):             # payout differs: kept apart from the ranking
+        store.upsert_edges(run_id, [e for k, e in res.alts if k == kind], now, tier=kind)
     strong = [e for e in res.edges if e.ev >= 0.01]
     store.finish_run(run_id, "ok", datetime.now(timezone.utc),
-                     note=f"PrizePicks: {res.lines} lines in {res.games} games, {res.priced} priced",
+                     note=f"PrizePicks: {res.lines} lines in {res.games} games, {res.priced} priced, "
+                          f"{len(res.alts)} goblins/demons",
                      credits_used=res.credits_used, credits_left=res.credits_left,
                      events=res.games, kalshi_matched=0, edges=len(strong))
     return PollResult("ok", f"{len(strong)} PrizePicks props with 1%+ edge ({res.priced} priced of "

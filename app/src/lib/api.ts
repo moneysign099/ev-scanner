@@ -45,7 +45,32 @@ function demoPP(): EdgeRow[] {
     g2: ['New York Knicks', 'Utah Jazz'],
     g3: ['Boston Celtics', 'Chicago Bulls'],
   };
-  return rows.map(([player, side, market, point, p, src, g]) => ({
+  const alts: [string, string, number, number, string, 'goblin' | 'demon'][] = [
+    ['Isaiah Joe', 'player_points', 9.5, 0.829, '6 books', 'goblin'],
+    ['Jalen Duren', 'player_rebounds', 6.5, 0.808, '3 books', 'goblin'],
+    ['Cade Cunningham', 'player_points', 33.5, 0.212, '5 books', 'demon'],
+  ];
+  const altRows = alts.map(([player, market, point, p, src, tier]) => ({
+    ...base,
+    edge_key: `demo-alt|${player}|${market}|${point}`,
+    event_id: 'g1',
+    sport: 'nba',
+    book: 'prizepicks',
+    market,
+    outcome: `${player} Over`,
+    point,
+    fair_prob: p,
+    fair_source: src,
+    ev: 0,
+    away_team: teams.g1[0],
+    home_team: teams.g1[1],
+    commence_time: tip,
+    kalshi_ticker: null,
+    kalshi_side: null,
+    kalshi_price: null,
+    tier,
+  }));
+  return [...altRows, ...rows.map(([player, side, market, point, p, src, g]) => ({
     ...base,
     edge_key: `demo-pp|${player}|${market}`,
     event_id: g,
@@ -63,8 +88,8 @@ function demoPP(): EdgeRow[] {
     kalshi_ticker: null,
     kalshi_side: null,
     kalshi_price: null,
-    tier: 'edge',
-  }));
+    tier: 'edge' as const,
+  }))];
 }
 
 export async function fetchLiveEdges(): Promise<EdgeRow[]> {
