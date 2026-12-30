@@ -22,7 +22,8 @@ python -m evscan --log-csv edges.csv           # append every edge found
 python -m evscan kalshi-series                 # list Kalshi sports series tickers
 ```
 
-A PrizePicks scan costs 1 Odds API credit per prop type per game. A Kalshi scan
+A PrizePicks scan costs 1 Odds API credit per prop type per game, or 2 with
+goblins and demons on. A Kalshi scan
 costs 3 credits per sport with games, plus 1 per game for each prop market. Kalshi rows show the contract to buy (`YES` or `NO`, ticker,
 ask price, contracts available); their odds include the taker fee.
 

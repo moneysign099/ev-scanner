@@ -22,6 +22,8 @@ Native (Expo). It runs on free tiers.
   and receptions) for every game left in the day.
 - Suggests the strongest 5 or 6 picks for a Flex slip, one per player and from
   more than one game, then lists every other prop above the chosen edge.
+- Lists PrizePicks' alternate lines (goblins and demons) separately by chance to
+  hit, because the odds feed doesn't include their payouts.
 - Scans only when asked, and shows the cost in odds-API credits first.
 - Grades every pick it stores from public box scores, whether or not it was
   played, so the model has a full track record.

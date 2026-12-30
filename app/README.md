@@ -6,7 +6,8 @@ finds. Built with Expo Router and TypeScript.
 Screens:
 
 - **PrizePicks props**: the best picks for the chosen Flex slip, then every other
-  prop above the minimum edge, with filters in a dropdown. **Scan props** shows
+  prop above the minimum edge, with filters in a dropdown. Goblins and demons are
+  listed separately by chance to hit. **Scan props** shows
   its credit cost first and is the only thing that spends Odds API credits.
 - **Results**: every graded and pending pick, played or not.
 - **Settings**: slip type, prop types to scan, and the last scan.
