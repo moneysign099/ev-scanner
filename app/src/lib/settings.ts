@@ -14,6 +14,7 @@ export type Settings = {
   slip: SlipKey; // PrizePicks slip the edge is measured against
   ppMarkets: string[]; // PrizePicks prop types to scan (1 credit per game each)
   altLines: boolean; // also price goblins and demons (doubles the prop cost)
+  bankroll: number | null; // dollars set aside for PrizePicks, for entry sizes
 };
 
 const KEY = 'ev-scanner/settings';
@@ -30,6 +31,7 @@ export const DEFAULT_SETTINGS: Settings = {
   slip: 'flex5',
   ppMarkets: DEFAULT_PP_MARKETS,
   altLines: true,
+  bankroll: null,
 };
 
 export async function loadSettings(): Promise<Settings> {

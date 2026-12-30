@@ -6,8 +6,8 @@ import { AltCard } from '@/components/AltCard';
 import { PPCard } from '@/components/PPCard';
 import { ScanPanel } from '@/components/ScanPanel';
 import { fetchLiveEdges, isDemo } from '@/lib/api';
-import { ago } from '@/lib/format';
-import { PP_MARKETS, SLIPS, bestSlip, isAlt, isPP, ppEdge } from '@/lib/prizepicks';
+import { ago, money, pct } from '@/lib/format';
+import { MAX_PER_GAME, PP_MARKETS, SLIPS, bestSlip, isAlt, isPP, ppEdge, slipValue, stakeShare } from '@/lib/prizepicks';
 import { ALL_SPORTS, DEFAULT_SETTINGS, loadSettings, saveSettings, type Settings } from '@/lib/settings';
 import { useTheme } from '@/lib/theme';
 import type { EdgeRow } from '@/lib/types';
@@ -68,9 +68,19 @@ export default function PicksScreen() {
   const strong = edges
     .filter((e) => !isAlt(e) && ppEdge(e, slip) >= minEdge && (!sport || e.sport === sport) && (!stat || e.market === stat))
     .sort((a, b) => b.fair_prob - a.fair_prob);
-  const best = bestSlip(strong, slip, minEdge);
+  const picked = bestSlip(strong, slip, minEdge);
+  const full = picked.length === SLIPS[slip].picks;
+  // no slip unless every leg clears the bar: never pad it with weaker picks
+  const best = full ? picked : [];
+  const value = full ? slipValue(best.map((e) => e.fair_prob), slip) : null;
+  const share = value ? stakeShare(value.ev, value.sd) : 0;
   const bestKeys = new Set(best.map((e) => e.edge_key));
   const rest = strong.filter((e) => !bestKeys.has(e.edge_key));
+  // when few clear the bar, still show the closest standard props, marked as below it
+  const closest = edges
+    .filter((e) => !isAlt(e) && ppEdge(e, slip) < minEdge && inView(e))
+    .sort((a, b) => b.fair_prob - a.fair_prob)
+    .slice(0, 5);
   const active = (sport ? 1 : 0) + (stat ? 1 : 0) + (minEdge !== DEFAULT_SETTINGS.minEv ? 1 : 0);
   const lastSeen = edges.reduce<string | null>((m, e) => (m === null || e.last_seen_at > m ? e.last_seen_at : m), null);
 
@@ -161,14 +171,38 @@ export default function PicksScreen() {
               </View>
             ) : null}
 
-            {best.length ? (
+            {best.length && value ? (
               <View style={styles.best}>
                 <Text style={[styles.sectionTitle, { color: t.warn }]}>
-                  ★ BEST {best.length} FOR A {SLIPS[slip].label.toUpperCase()}
+                  ★ BEST {SLIPS[slip].label.toUpperCase()}
                 </Text>
+                <View style={[styles.slipBox, { backgroundColor: t.card, borderColor: t.warn }]}>
+                  <Text style={{ color: t.text, fontWeight: '700' }}>
+                    Expected return {pct(value.ev, 1, true)} per entry · all {best.length} hit {pct(value.allHit, 1)}
+                  </Text>
+                  <Text style={{ color: t.text }}>
+                    Suggested entry:{' '}
+                    <Text style={{ fontWeight: '800' }}>
+                      {settings.bankroll ? money(Math.max(1, settings.bankroll * share)) : pct(share, 1)}
+                    </Text>
+                    {settings.bankroll ? ` (${pct(share, 1)} of your ${money(settings.bankroll)} bankroll)` : ' of your bankroll'}
+                  </Text>
+                  <Text style={{ color: t.muted, fontSize: 12 }}>
+                    Every leg clears the bar on its own, at most {MAX_PER_GAME} per game. Assumes legs are independent and
+                    standard payouts. The edge is unproven until picks beat the closing line, so keep entries small.
+                  </Text>
+                </View>
                 {best.map((e, i) => (
                   <PPCard key={e.edge_key} edge={e} slip={slip} rank={i + 1} star />
                 ))}
+              </View>
+            ) : strong.length || closest.length ? (
+              <View style={[styles.slipBox, { backgroundColor: t.card, borderColor: t.border }]}>
+                <Text style={{ color: t.text, fontWeight: '700' }}>No {SLIPS[slip].label} worth playing right now</Text>
+                <Text style={{ color: t.muted, fontSize: 13 }}>
+                  Only {picked.length} {picked.length === 1 ? 'prop clears' : 'props clear'} the bar (one per player, at
+                  most {MAX_PER_GAME} per game). Lines often move closer to tip-off, so scan again later.
+                </Text>
               </View>
             ) : null}
             {rest.length ? (
@@ -179,9 +213,19 @@ export default function PicksScreen() {
           </View>
         }
         ListFooterComponent={
-          alts.length ? (
+          alts.length || (!best.length && closest.length) ? (
             <View style={styles.alts}>
+              {!best.length && closest.length ? (
+                <>
+                  <Text style={[styles.sectionTitle, { color: t.muted }]}>CLOSEST TO THE BAR · NOT +EV</Text>
+                  {closest.map((e) => (
+                    <PPCard key={e.edge_key} edge={e} slip={slip} below />
+                  ))}
+                </>
+              ) : null}
+              {alts.length ? (
               <Text style={[styles.sectionTitle, { color: t.muted }]}>GOBLINS &amp; DEMONS · {alts.length}</Text>
+              ) : null}
               <Text style={{ color: t.muted, fontSize: 12 }}>
                 PrizePicks&apos; alt lines, More only. They pay differently from standard picks and our data
                 doesn&apos;t include their payouts, so they&apos;re listed by chance to hit, not ranked by edge. Check
@@ -203,7 +247,7 @@ export default function PicksScreen() {
           ) : undefined
         }
         ListEmptyComponent={
-          loading || best.length ? undefined : (
+          loading || edges.length ? undefined : (
             <Text style={[styles.empty, { color: t.muted }]}>
               {edges.length
                 ? `No props clear a ${Math.round(minEdge * 100)}% edge with these filters.`
@@ -243,6 +287,7 @@ const styles = StyleSheet.create({
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16 },
   best: { gap: 10 },
+  slipBox: { borderRadius: 14, borderWidth: 1, padding: 14, gap: 6 },
   alts: { gap: 10, marginTop: 18 },
   sectionTitle: { fontSize: 12, fontWeight: '800', letterSpacing: 0.6, marginTop: 6 },
   empty: { textAlign: 'center', marginTop: 40 },

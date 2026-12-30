@@ -39,7 +39,9 @@ function fromPick(e: EdgeRow): Item {
       question: `${p.player} ${p.more ? 'more' : 'less'} than ${p.line} ${p.unit}`,
       meta: isAlt(e)
         ? `PrizePicks ${e.tier} · ${e.sport.toUpperCase()} · ${shortDate(e.commence_time)} · scanned at ${pct(e.fair_prob, 0)} to hit`
-        : `PrizePicks · ${e.sport.toUpperCase()} · ${shortDate(e.commence_time)} · scanned at ${pct(e.fair_prob, 1)} to hit (${pct(e.ev, 1, true)} edge)`,
+        : `PrizePicks · ${e.sport.toUpperCase()} · ${shortDate(e.commence_time)} · scanned at ${pct(e.fair_prob, 1)} to hit (${pct(e.ev, 1, true)} edge)${
+            e.clv != null ? ` · close ${e.clv >= 0 ? 'moved toward' : 'moved against'} it ${pct(Math.abs(e.clv), 1)}` : ''
+          }`,
       outcome: (e.result as Item['outcome']) ?? 'pending',
     };
   }
@@ -113,6 +115,10 @@ export default function LogScreen() {
   const lost = items.filter((i) => i.outcome === 'lost');
   const open = items.filter((i) => i.outcome === 'pending');
   const decided = won.length + lost.length;
+  // closing-line check (PrizePicks picks): did the market move toward the pick by tip-off?
+  const closed = tab === 'picks' ? [...waiting, ...graded].filter((e) => keep(e) && isPP(e) && e.clv != null) : [];
+  const beat = closed.filter((e) => (e.clv ?? 0) > 0).length;
+  const avgMove = closed.length ? closed.reduce((s, e) => s + (e.clv ?? 0), 0) / closed.length : 0;
 
   return (
     <ScrollView
@@ -149,6 +155,16 @@ export default function LogScreen() {
           <Text style={{ color: t.no, fontWeight: '700' }}>{lost.length} lost</Text>
           {open.length ? `  ·  ${open.length} waiting` : ''}
         </Text>
+        {closed.length ? (
+          <Text style={{ color: t.muted, marginTop: 6, textAlign: 'center' }}>
+            Beat the closing line on{' '}
+            <Text style={{ color: beat * 2 > closed.length ? t.yes : t.text, fontWeight: '700' }}>
+              {beat} of {closed.length}
+            </Text>{' '}
+            · average move {avgMove >= 0 ? '+' : ''}
+            {(avgMove * 100).toFixed(1)} pts
+          </Text>
+        ) : null}
         <View style={styles.scopes}>
           <ScopeChip label="Model 2.0" on={!allTime} onPress={() => setAllTime(false)} />
           <ScopeChip label="All time" on={allTime} onPress={() => setAllTime(true)} />

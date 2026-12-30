@@ -223,10 +223,15 @@ def cmd_run_requests(args) -> int:
 def _settle_pp(store, now=None) -> None:
     """Grade PrizePicks picks from ESPN box scores (free). Never fails the job."""
     from .boxscores import settle_pp
+    from .pp_clv import settle_pp_closing
     try:
         print(f"{settle_pp(store, now=now)} PrizePicks picks graded")
     except Exception as exc:
         print(f"PrizePicks grading skipped: {exc}")
+    try:
+        print(f"{settle_pp_closing(store, KalshiClient(), now)} PrizePicks closing lines checked")
+    except Exception as exc:
+        print(f"PrizePicks closing check skipped: {exc}")
 
 
 def cmd_settle(args) -> int:

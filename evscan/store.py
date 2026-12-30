@@ -460,6 +460,27 @@ class Store:
             out.append(d)
         return out
 
+    def unclosed_pp(self, started_before: datetime, started_after: datetime) -> list[dict]:
+        """Standard PrizePicks picks at or above break-even with no closing check yet."""
+        rows = self.execute("""select edge_key, sport, market, outcome, point, commence_time, first_seen_at
+                               from edges where book = 'prizepicks' and closing_fair_prob is null
+                                 and coalesce(tier, 'edge') = 'edge' and ev >= 0
+                                 and commence_time <= ? and commence_time > ?""",
+                            (started_before, started_after)).fetchall()
+        keys = ["edge_key", "sport", "market", "outcome", "point", "commence_time", "first_seen_at"]
+        out = []
+        for r in rows:
+            d = dict(zip(keys, r))
+            for k in ("commence_time", "first_seen_at"):
+                if isinstance(d[k], str):
+                    d[k] = datetime.fromisoformat(d[k])
+            out.append(d)
+        return out
+
+    def set_pp_close(self, key: str, closing: float, move: float, at: datetime):
+        self.execute("""update edges set closing_fair_prob = ?, clv = ?, closing_captured_at = ?
+                        where edge_key = ?""", (closing, move, at, key))
+
     def settle_edge(self, key: str, result: str, units: float, at: datetime):
         self.execute("update edges set result = ?, units = ?, settled_at = ? where edge_key = ?",
                      (result, units, at, key))
@@ -537,7 +558,8 @@ class Store:
         before start and the CLV of the price that was flagged."""
         rows = self.execute("""select edge_key, event_id, market, point_key, outcome, commence_time,
                                       decimal_odds
-                               from edges where closing_fair_prob is null and commence_time <= ?""",
+                               from edges where closing_fair_prob is null and commence_time <= ?
+                                 and book <> 'prizepicks'""",
                             (now,)).fetchall()
         done = 0
         for key, event_id, market, point_key, outcome, commence, decimal_odds in rows:
