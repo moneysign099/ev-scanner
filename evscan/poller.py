@@ -148,7 +148,11 @@ def run_requests(store: Store, odds: OddsApiClient, kalshi: KalshiClient, scan_c
                          props_markets=newest["props_markets"], whole_day=bool(newest["day_scan"]),
                          send_push=base.send_push)
         try:
-            res = poll_once(store, odds, kalshi, scan_cfg, cfg, now=start, force=True)
+            if newest.get("mode") == "prizepicks":
+                res = pp_poll(store, odds, sports, newest.get("markets") or [], base.reserve_credits,
+                              now=start)
+            else:
+                res = poll_once(store, odds, kalshi, scan_cfg, cfg, now=start, force=True)
         except Exception as exc:
             store.mark_requests(ids, "error", finished_at=datetime.now(timezone.utc),
                                 note=f"Scan failed: {exc}"[:300])
@@ -161,6 +165,44 @@ def run_requests(store: Store, odds: OddsApiClient, kalshi: KalshiClient, scan_c
                             edges=len(res.edges))
         results.append(res)
     return results
+
+
+def pp_poll(store: Store, odds: OddsApiClient, sports: list[str], markets: list[str],
+            reserve_credits: int = 20, now: datetime | None = None) -> PollResult:
+    """One PrizePicks props scan of every game left today (tomorrow's once
+    today's have started). Costs 1 credit per prop market per game."""
+    from .prizepicks import DEFAULT_MARKETS, PP_MARKETS, estimate_pp_cost, run_pp_scan
+    now = now or datetime.now(timezone.utc)
+    by_sport = {s: [m for m in markets if m in PP_MARKETS.get(s, [])] or DEFAULT_MARKETS.get(s, [])
+                for s in sports}
+    req = ScanRequest(sports=sports, horizon=end_of_day(now) - now)
+    counts = games_in_window(odds, req, now)                       # free call
+    if not any(counts.values()):
+        req = replace(req, horizon=end_of_day(now, 1) - now)
+        counts = games_in_window(odds, req, now)
+    store.save_slate(counts, now)
+    active = [s for s, n in counts.items() if n]
+    if not active:
+        return _skip(store, now, "no NBA or NFL games left today or tomorrow")
+    cost = estimate_pp_cost(counts, by_sport)
+    left = _left(odds)
+    if left is not None and left - cost < reserve_credits:
+        return _skip(store, now, f"credit reserve reached ({left} left, this scan needs ~{cost})")
+    run_id = store.start_run(now, active)
+    try:
+        res = run_pp_scan(odds, active, now + req.horizon, by_sport, now=now)
+    except Exception as exc:
+        store.finish_run(run_id, "error", datetime.now(timezone.utc), note=str(exc)[:300])
+        raise
+    store.upsert_edges(run_id, res.edges, now)
+    strong = [e for e in res.edges if e.ev >= 0.01]
+    store.finish_run(run_id, "ok", datetime.now(timezone.utc),
+                     note=f"PrizePicks: {res.lines} lines in {res.games} games, {res.priced} priced",
+                     credits_used=res.credits_used, credits_left=res.credits_left,
+                     events=res.games, kalshi_matched=0, edges=len(strong))
+    return PollResult("ok", f"{len(strong)} PrizePicks props with 1%+ edge ({res.priced} priced of "
+                      f"{res.lines} lines, {res.games} games); {res.credits_used} credits used, "
+                      f"{res.credits_left} left", strong, [], res.credits_used, res.credits_left)
 
 
 def _left(odds: OddsApiClient) -> int | None:

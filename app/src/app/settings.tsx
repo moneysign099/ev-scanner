@@ -2,19 +2,18 @@ import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { fetchStats, isDemo, savePushToken } from '@/lib/api';
-import { ago, pct } from '@/lib/format';
+import { ago } from '@/lib/format';
 import { registerForPush } from '@/lib/push';
+import { PP_MARKETS, SLIPS, type SlipKey } from '@/lib/prizepicks';
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, type Settings } from '@/lib/settings';
 import { useTheme } from '@/lib/theme';
-import type { ClvSummary, LastRun } from '@/lib/types';
+import type { LastRun } from '@/lib/types';
 
 const ALERT_STEPS = [0.01, 0.02, 0.03, 0.05];
-const PROP_STEPS = [0.01, 0.02, 0.03, 0.05];
 
 export default function SettingsScreen() {
   const t = useTheme();
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
-  const [clv, setClv] = useState<ClvSummary | null>(null);
   const [lastRun, setLastRun] = useState<LastRun | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -22,11 +21,15 @@ export default function SettingsScreen() {
     loadSettings().then(setSettings);
     fetchStats()
       .then((s) => {
-        setClv(s.clv);
         setLastRun(s.lastRun);
       })
       .catch((e) => setMessage(String(e)));
   }, []);
+
+  const save = (next: Settings) => {
+    setSettings(next);
+    saveSettings(next);
+  };
 
   const applyAlerts = useCallback(
     async (next: Settings) => {
@@ -52,40 +55,71 @@ export default function SettingsScreen() {
 
   return (
     <ScrollView contentContainerStyle={styles.pad}>
-      <Text style={[styles.h, { color: t.text }]}>Player props</Text>
+      <Text style={[styles.h, { color: t.text }]}>PrizePicks slip</Text>
       <View style={[styles.box, { backgroundColor: t.card, borderColor: t.border }]}>
         <Text style={{ color: t.muted }}>
-          Props are priced less precisely than game lines, so only show them at this EV or more:
+          Edge is each pick&apos;s chance minus what this slip needs per pick to break even. Check the payouts in
+          your PrizePicks app; they can differ.
         </Text>
-        <View style={{ flexDirection: 'row', gap: 8 }}>
-          {PROP_STEPS.map((v) => {
-            const on = settings.propMinEv === v;
-            return (
-              <Pressable
-                key={v}
-                onPress={() => {
-                  const next = { ...settings, propMinEv: v };
-                  setSettings(next);
-                  saveSettings(next);
-                }}
-                accessibilityRole="button"
-                accessibilityState={{ selected: on }}
-                style={{ paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16, backgroundColor: on ? t.accent : t.chip }}
-              >
-                <Text style={{ color: on ? '#fff' : t.text, fontWeight: '600' }}>{Math.round(v * 100)}%+</Text>
-              </Pressable>
-            );
-          })}
-        </View>
+        {(Object.keys(SLIPS) as SlipKey[]).map((k) => {
+          const on = settings.slip === k;
+          return (
+            <Pressable
+              key={k}
+              onPress={() => save({ ...settings, slip: k })}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: on }}
+              style={[styles.option, { borderColor: on ? t.accent : t.border }]}
+            >
+              <Text style={{ color: t.text, fontWeight: '700' }}>{SLIPS[k].label}</Text>
+              <Text style={{ color: t.muted, fontSize: 13 }}>
+                Pays {SLIPS[k].pays} · break-even {(SLIPS[k].breakEven * 100).toFixed(1)}% per pick
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      <Text style={[styles.h, { color: t.text }]}>Props to scan</Text>
+      <View style={[styles.box, { backgroundColor: t.card, borderColor: t.border }]}>
+        <Text style={{ color: t.muted }}>Each type costs 1 credit per game. More types, more picks.</Text>
+        {Object.entries(PP_MARKETS).map(([sport, markets]) => (
+          <View key={sport} style={{ gap: 6 }}>
+            <Text style={{ color: t.text, fontWeight: '700' }}>{sport.toUpperCase()}</Text>
+            <View style={styles.wrap}>
+              {markets.map((m) => {
+                const on = settings.ppMarkets.includes(m.key);
+                return (
+                  <Pressable
+                    key={m.key}
+                    onPress={() =>
+                      save({
+                        ...settings,
+                        ppMarkets: on
+                          ? settings.ppMarkets.filter((x) => x !== m.key)
+                          : [...settings.ppMarkets, m.key],
+                      })
+                    }
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: on }}
+                    style={[styles.step, { backgroundColor: on ? t.accent : t.chip }]}
+                  >
+                    <Text style={{ color: on ? '#fff' : t.text, fontWeight: '600' }}>{m.label}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        ))}
       </View>
 
       <Text style={[styles.h, { color: t.text }]}>Push alerts</Text>
       <View style={[styles.box, { backgroundColor: t.card, borderColor: t.border }]}>
         <View style={styles.kv}>
-          <Text style={{ color: t.text, fontSize: 16 }}>Alert me about new bets</Text>
+          <Text style={{ color: t.text, fontSize: 16 }}>Alert me about new picks</Text>
           <Switch value={settings.alerts} onValueChange={(v) => applyAlerts({ ...settings, alerts: v })} />
         </View>
-        <Text style={{ color: t.muted }}>Only bets with at least this much EV:</Text>
+        <Text style={{ color: t.muted }}>Only picks with at least this much edge:</Text>
         <View style={styles.steps}>
           {ALERT_STEPS.map((v) => {
             const on = (settings.alertMinEv ?? settings.minEv) === v;
@@ -103,26 +137,11 @@ export default function SettingsScreen() {
         {message ? <Text style={{ color: t.muted }}>{message}</Text> : null}
       </View>
 
-      <Text style={[styles.h, { color: t.text }]}>Is it working?</Text>
-      <View style={[styles.box, { backgroundColor: t.card, borderColor: t.border }]}>
-        <Text style={{ color: t.muted }}>
-          Closing-line value (CLV) compares each flagged price with the fair line just before the
-          game starts. A positive average means the bets really were ahead of the market.
-        </Text>
-        <Row label="Bets settled" value={clv ? String(clv.settled) : '-'} />
-        <Row label="Average CLV" value={pct(clv?.avg_clv ?? null, 2, true)} />
-        <Row
-          label="Beat the closing line"
-          value={clv && clv.settled ? `${clv.beat_close} of ${clv.settled}` : '-'}
-        />
-      </View>
-
       <Text style={[styles.h, { color: t.text }]}>Last scan</Text>
       <View style={[styles.box, { backgroundColor: t.card, borderColor: t.border }]}>
         <Row label="When" value={lastRun ? ago(lastRun.started_at) : '-'} />
         <Row label="Sports" value={lastRun?.sports.toUpperCase().replaceAll(',', ', ') ?? '-'} />
         <Row label="Games" value={lastRun?.events != null ? String(lastRun.events) : '-'} />
-        <Row label="Matched on Kalshi" value={lastRun?.kalshi_matched != null ? String(lastRun.kalshi_matched) : '-'} />
         <Row label="Odds API credits left" value={lastRun?.credits_left != null ? String(lastRun.credits_left) : '-'} />
       </View>
     </ScrollView>
@@ -146,4 +165,6 @@ const styles = StyleSheet.create({
   kv: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 },
   steps: { flexDirection: 'row', gap: 8 },
   step: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16 },
+  wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  option: { borderWidth: 1.5, borderRadius: 10, padding: 10, gap: 2 },
 });

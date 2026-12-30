@@ -26,13 +26,54 @@ function demoEdges(): EdgeRow[] {
   }));
 }
 
+// Sample PrizePicks picks for the demo (made up, not real lines).
+function demoPP(): EdgeRow[] {
+  const base = demoEdges()[0];
+  const tip = new Date(Date.now() + 5 * 3600_000).toISOString();
+  const rows: [string, string, string, number, number, string, string][] = [
+    ['Zion Williamson', 'Over', 'player_points', 21.5, 0.587, 'pinnacle', 'g1'],
+    ['Cade Cunningham', 'Under', 'player_assists', 9.5, 0.571, 'pinnacle', 'g1'],
+    ['Jalen Brunson', 'Over', 'player_points', 27.5, 0.566, '3 books', 'g2'],
+    ['Lauri Markkanen', 'Under', 'player_rebounds', 7.5, 0.561, 'pinnacle', 'g2'],
+    ['Jayson Tatum', 'Over', 'player_rebounds', 8.5, 0.559, 'pinnacle', 'g3'],
+    ['Coby White', 'Under', 'player_points', 19.5, 0.556, '2 books', 'g3'],
+    ['Jalen Duren', 'Over', 'player_rebounds', 11.5, 0.554, 'pinnacle', 'g1'],
+    ['Josh Giddey', 'Over', 'player_assists', 7.5, 0.553, '3 books', 'g3'],
+  ];
+  const teams: Record<string, [string, string]> = {
+    g1: ['New Orleans Pelicans', 'Detroit Pistons'],
+    g2: ['New York Knicks', 'Utah Jazz'],
+    g3: ['Boston Celtics', 'Chicago Bulls'],
+  };
+  return rows.map(([player, side, market, point, p, src, g]) => ({
+    ...base,
+    edge_key: `demo-pp|${player}|${market}`,
+    event_id: g,
+    sport: 'nba',
+    book: 'prizepicks',
+    market,
+    outcome: `${player} ${side}`,
+    point,
+    fair_prob: p,
+    fair_source: src,
+    ev: p - 0.5425,
+    away_team: teams[g][0],
+    home_team: teams[g][1],
+    commence_time: tip,
+    kalshi_ticker: null,
+    kalshi_side: null,
+    kalshi_price: null,
+    tier: 'edge',
+  }));
+}
+
 export async function fetchLiveEdges(): Promise<EdgeRow[]> {
-  if (!supabase) return demoEdges();
+  if (!supabase) return [...demoEdges(), ...demoPP()];
   const { data, error } = await supabase
     .from('live_edges')
     .select('*')
     .order('ev', { ascending: false })
-    .limit(200);
+    .limit(500);
   if (error) throw new Error(error.message);
   return (data ?? []) as EdgeRow[];
 }
@@ -85,14 +126,16 @@ let demoRequest: ScanRequestRow | null = null;
 
 // Every scan covers all games left today (Pacific), or tomorrow once today's
 // have started. With props on, each of those games also gets one prop market.
-export const PROPS_ALL_GAMES = 30;
 
-export async function requestScan(sports: string[], props: boolean): Promise<ScanRequestRow> {
+// PrizePicks scan: every game left today, the chosen prop types for each.
+export async function requestScan(sports: string[], markets: string[]): Promise<ScanRequestRow> {
   const row = {
     sports: sports.join(','),
-    props_games: props ? PROPS_ALL_GAMES : 0,
+    props_games: 0,
     props_markets: 1,
     day_scan: 1,
+    mode: 'prizepicks',
+    markets: markets.join(','),
   };
   if (!supabase) {
     demoRequest = {
@@ -253,13 +296,13 @@ export async function fetchPendingPicks(): Promise<EdgeRow[]> {
   const { data, error } = await supabase
     .from('edges')
     .select('*')
-    .eq('book', 'kalshi')
+    .in('book', ['kalshi', 'prizepicks'])
     .is('result', null)
-    .not('kalshi_ticker', 'is', null)
     .gte('commence_time', since)
+    .gte('ev', 0) // PrizePicks: at or above break-even; Kalshi: positive EV
     .order('commence_time', { ascending: true })
     .order('ev', { ascending: false })
-    .limit(200);
+    .limit(500);
   if (error) throw new Error(error.message);
   return (data ?? []) as EdgeRow[];
 }
@@ -279,8 +322,10 @@ export async function fetchModelRecord(): Promise<EdgeRow[]> {
     .from('edges')
     .select('*')
     .not('result', 'is', null)
+    .neq('result', 'void')
+    .gte('ev', 0)
     .order('commence_time', { ascending: false })
-    .limit(1000);
+    .limit(2000);
   if (error) throw new Error(error.message);
   return (data ?? []) as EdgeRow[];
 }

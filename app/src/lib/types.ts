@@ -58,6 +58,8 @@ export type ScanRequestRow = {
   props_games: number;
   props_markets: number;
   day_scan?: number | boolean;
+  mode?: string; // kalshi or prizepicks
+  markets?: string | null;
   finished_at: string | null;
   note: string | null;
   credits_used: number | null;

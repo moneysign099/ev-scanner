@@ -1,5 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
+import { DEFAULT_PP_MARKETS, type SlipKey } from '@/lib/prizepicks';
+
 export type Settings = {
   minEv: number; // fraction, e.g. 0.02
   books: string[] | null; // null = all
@@ -9,6 +11,8 @@ export type Settings = {
   props: boolean; // player props for every game in the scan (1 credit per game)
   propMinEv: number; // player props need at least this EV to show
   version?: number; // settings format; 2 = model 2.0 (1% bar)
+  slip: SlipKey; // PrizePicks slip the edge is measured against
+  ppMarkets: string[]; // PrizePicks prop types to scan (1 credit per game each)
 };
 
 const KEY = 'ev-scanner/settings';
@@ -22,6 +26,8 @@ export const DEFAULT_SETTINGS: Settings = {
   props: true,
   propMinEv: 0.01,
   version: 2,
+  slip: 'flex5',
+  ppMarkets: DEFAULT_PP_MARKETS,
 };
 
 export async function loadSettings(): Promise<Settings> {

@@ -2,44 +2,31 @@ import { Link, Stack, useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 
-import { EdgeCard } from '@/components/EdgeCard';
+import { PPCard } from '@/components/PPCard';
 import { ScanPanel } from '@/components/ScanPanel';
 import { fetchLiveEdges, isDemo } from '@/lib/api';
-import { ago, isProp } from '@/lib/format';
+import { ago } from '@/lib/format';
+import { PP_MARKETS, SLIPS, bestSlip, isPP, ppEdge } from '@/lib/prizepicks';
 import { ALL_SPORTS, DEFAULT_SETTINGS, loadSettings, saveSettings, type Settings } from '@/lib/settings';
 import { useTheme } from '@/lib/theme';
 import type { EdgeRow } from '@/lib/types';
 
-const MIN_EV_STEPS = [0.01, 0.02, 0.03, 0.05];
+const MIN_EDGE_STEPS = [0.01, 0.02, 0.03];
 const REFRESH_MS = 60_000; // reads saved results only; never spends odds credits
-const KINDS = [
-  { key: 'all', label: 'All bets' },
-  { key: 'h2h', label: 'Winners' },
-  { key: 'spreads', label: 'Spreads' },
-  { key: 'totals', label: 'Totals' },
-  { key: 'props', label: 'Player props' },
-] as const;
-type Kind = (typeof KINDS)[number]['key'];
 
-function matchesKind(market: string, kind: Kind): boolean {
-  if (kind === 'all') return true;
-  if (kind === 'props') return isProp(market);
-  return market === kind;
-}
-
-export default function EdgesScreen() {
+export default function PicksScreen() {
   const t = useTheme();
   const [edges, setEdges] = useState<EdgeRow[]>([]);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [sport, setSport] = useState<string | null>(null);
-  const [kind, setKind] = useState<Kind>('all');
+  const [stat, setStat] = useState<string | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
     try {
-      setEdges((await fetchLiveEdges()).filter((e) => ALL_SPORTS.includes(e.sport)));
+      setEdges((await fetchLiveEdges()).filter((e) => ALL_SPORTS.includes(e.sport) && isPP(e)));
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -63,23 +50,22 @@ export default function EdgesScreen() {
     saveSettings(s);
   };
 
+  const slip = settings.slip;
+  const minEdge = settings.minEv;
   const sports = useMemo(() => [...new Set(edges.map((e) => e.sport))].sort(), [edges]);
-  const inFilters = edges
-    .filter((e) => e.book === 'kalshi' && (!sport || e.sport === sport) && matchesKind(e.market, kind))
-    .sort((a, b) => b.ev - a.ev);
-  // player props are the least certain prices, so they need a bigger edge
-  const clears = (e: EdgeRow) =>
-    e.tier !== 'best' && e.ev >= (isProp(e.market) ? Math.max(settings.minEv, settings.propMinEv) : settings.minEv);
-  // one ranked list, strongest to weakest: bets that clear the bar plus the
-  // model's strongest picks below it (labelled), so a scan never comes back empty
-  const ranked = inFilters;
-  const clearing = ranked.filter(clears).length;
-  // filters that differ from the defaults (all sports, all bets, 1%+)
-  const active = (sport ? 1 : 0) + (kind !== 'all' ? 1 : 0) + (settings.minEv !== DEFAULT_SETTINGS.minEv ? 1 : 0);
-  const lastSeen = edges.reduce<string | null>(
-    (m, e) => (m === null || e.last_seen_at > m ? e.last_seen_at : m),
-    null,
+  const stats = useMemo(
+    () => Object.values(PP_MARKETS).flat().filter((m) => edges.some((e) => e.market === m.key)),
+    [edges],
   );
+  // every prop with at least the minimum edge, strongest first
+  const strong = edges
+    .filter((e) => ppEdge(e, slip) >= minEdge && (!sport || e.sport === sport) && (!stat || e.market === stat))
+    .sort((a, b) => b.fair_prob - a.fair_prob);
+  const best = bestSlip(strong, slip, minEdge);
+  const bestKeys = new Set(best.map((e) => e.edge_key));
+  const rest = strong.filter((e) => !bestKeys.has(e.edge_key));
+  const active = (sport ? 1 : 0) + (stat ? 1 : 0) + (minEdge !== DEFAULT_SETTINGS.minEv ? 1 : 0);
+  const lastSeen = edges.reduce<string | null>((m, e) => (m === null || e.last_seen_at > m ? e.last_seen_at : m), null);
 
   return (
     <>
@@ -98,9 +84,9 @@ export default function EdgesScreen() {
         }}
       />
       <FlatList
-        data={ranked}
+        data={rest}
         keyExtractor={(e) => e.edge_key}
-        renderItem={({ item, index }) => <EdgeCard edge={item} rank={index + 1} below={!clears(item)} />}
+        renderItem={({ item, index }) => <PPCard edge={item} slip={slip} rank={best.length + index + 1} />}
         ItemSeparatorComponent={() => <View style={styles.sep} />}
         contentContainerStyle={styles.list}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={load} />}
@@ -108,20 +94,22 @@ export default function EdgesScreen() {
           <View style={styles.header}>
             {isDemo ? (
               <Text style={[styles.banner, { backgroundColor: t.warnBg, color: t.warn }]}>
-                Sample data. Add your Supabase URL and key to see live bets.
+                Sample data. Add your Supabase URL and key to see live picks.
               </Text>
             ) : null}
             {error ? (
               <Text style={[styles.banner, { backgroundColor: t.warnBg, color: t.warn }]}>{error}</Text>
             ) : null}
             <ScanPanel settings={settings} onChange={update} onScanned={load} />
+
             <View style={styles.filterRow}>
               <View>
                 <Text style={[styles.count, { color: t.text }]}>
-                  {clearing} +EV {clearing === 1 ? 'pick' : 'picks'}
+                  {strong.length} {strong.length === 1 ? 'prop' : 'props'} with {Math.round(minEdge * 100)}%+ edge
                 </Text>
                 <Text style={{ color: t.muted, fontSize: 12 }}>
-                  {ranked.length} ranked by EV{lastSeen ? ` · scanned ${ago(lastSeen)}` : ''}
+                  vs {SLIPS[slip].label} break-even {(SLIPS[slip].breakEven * 100).toFixed(1)}%
+                  {lastSeen ? ` · scanned ${ago(lastSeen)}` : ''}
                 </Text>
               </View>
               <Pressable
@@ -135,6 +123,7 @@ export default function EdgesScreen() {
                 </Text>
               </Pressable>
             </View>
+
             {filtersOpen ? (
               <View style={[styles.filterBox, { backgroundColor: t.card, borderColor: t.border }]}>
                 <Text style={[styles.filterLabel, { color: t.muted }]}>SPORT</Text>
@@ -144,45 +133,50 @@ export default function EdgesScreen() {
                     <Chip key={s} label={s.toUpperCase()} on={sport === s} onPress={() => setSport(s)} />
                   ))}
                 </View>
-                <Text style={[styles.filterLabel, { color: t.muted }]}>BET TYPE</Text>
+                <Text style={[styles.filterLabel, { color: t.muted }]}>STAT</Text>
                 <View style={styles.wrap}>
-                  {KINDS.map((k) => (
-                    <Chip key={k.key} label={k.label} on={kind === k.key} onPress={() => setKind(k.key)} />
+                  <Chip label="All" on={!stat} onPress={() => setStat(null)} />
+                  {stats.map((m) => (
+                    <Chip key={m.key} label={m.label} on={stat === m.key} onPress={() => setStat(m.key)} />
                   ))}
                 </View>
-                <Text style={[styles.filterLabel, { color: t.muted }]}>MINIMUM EV</Text>
+                <Text style={[styles.filterLabel, { color: t.muted }]}>MINIMUM EDGE</Text>
                 <View style={styles.wrap}>
-                  {MIN_EV_STEPS.map((v) => (
+                  {MIN_EDGE_STEPS.map((v) => (
                     <Chip
                       key={v}
-                      label={`${v * 100}%+`}
-                      on={settings.minEv === v}
+                      label={`${Math.round(v * 100)}%+`}
+                      on={minEdge === v}
                       onPress={() => update({ ...settings, minEv: v })}
                     />
                   ))}
                 </View>
-                {active ? (
-                  <Pressable
-                    onPress={() => {
-                      setSport(null);
-                      setKind('all');
-                      update({ ...settings, minEv: DEFAULT_SETTINGS.minEv });
-                    }}
-                    accessibilityRole="button"
-                  >
-                    <Text style={{ color: t.accent, fontWeight: '600' }}>Clear filters</Text>
-                  </Pressable>
-                ) : null}
               </View>
+            ) : null}
+
+            {best.length ? (
+              <View style={styles.best}>
+                <Text style={[styles.sectionTitle, { color: t.warn }]}>
+                  ★ BEST {best.length} FOR A {SLIPS[slip].label.toUpperCase()}
+                </Text>
+                {best.map((e, i) => (
+                  <PPCard key={e.edge_key} edge={e} slip={slip} rank={i + 1} star />
+                ))}
+              </View>
+            ) : null}
+            {rest.length ? (
+              <Text style={[styles.sectionTitle, { color: t.muted }]}>
+                EVERY OTHER PROP WITH {Math.round(minEdge * 100)}%+ EDGE · {rest.length}
+              </Text>
             ) : null}
           </View>
         }
         ListEmptyComponent={
-          loading ? undefined : (
+          loading || best.length ? undefined : (
             <Text style={[styles.empty, { color: t.muted }]}>
               {edges.length
-                ? 'No bets match these filters.'
-                : "The last scan found no NBA or NFL games that both Kalshi and Pinnacle price. Tap Scan now to check today's games."}
+                ? `No props clear a ${Math.round(minEdge * 100)}% edge with these filters.`
+                : 'No PrizePicks props scanned yet. Tap Scan props to price today’s NBA and NFL props.'}
             </Text>
           )
         }
@@ -209,15 +203,15 @@ const styles = StyleSheet.create({
   count: { fontSize: 18, fontWeight: '800' },
   list: { padding: 12 },
   sep: { height: 10 },
-  header: { gap: 10, marginBottom: 12 },
+  header: { gap: 10, marginBottom: 10 },
   banner: { padding: 10, borderRadius: 8, fontSize: 13, overflow: 'hidden' },
-  chips: { gap: 8, alignItems: 'center' },
-  filterRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  filterRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   filterButton: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16 },
   filterBox: { borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, padding: 12, gap: 8 },
   filterLabel: { fontSize: 12, fontWeight: '700', letterSpacing: 0.8 },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16 },
-  divider: { width: 1, height: 20, marginHorizontal: 4 },
+  best: { gap: 10 },
+  sectionTitle: { fontSize: 12, fontWeight: '800', letterSpacing: 0.6, marginTop: 6 },
   empty: { textAlign: 'center', marginTop: 40 },
 });
