@@ -176,3 +176,36 @@ def test_goblins_and_demons_priced_from_book_alt_ladders():
     assert gob.quote.outcome == "Duncan Robinson Over" and gob.ev == 0.0
     assert 0.75 < gob.fair_prob < 0.85                         # 1/1.18 and 1/1.21 less the 7% margin
     assert 0.3 < dem.fair_prob < 0.5 and dem.fair_source == "2 books"
+
+
+class FakeKalshiCandles:
+    """Kalshi ladder for Zion: 20+ and 25+ points, priced at scan and at tip."""
+    def __init__(self, scan_at, tip):
+        self.scan_at, self.tip = scan_at, tip
+
+    def _get(self, path, params):
+        if path == "/markets":
+            close = (self.tip + timedelta(hours=3)).isoformat().replace("+00:00", "Z")
+            return {"markets": [
+                {"ticker": f"PTS-ZION-{k}", "event_ticker": "KXNBAPTS-G1", "floor_strike": k - 0.5,
+                 "strike_type": "greater", "yes_sub_title": f"Zion Williamson: {k}+ points", "close_time": close}
+                for k in (20, 25)]}
+        strike = 20 if path.endswith("PTS-ZION-20/candlesticks") else 25
+        def candle(at, mid):
+            return {"end_period_ts": int(at.timestamp()),
+                    "yes_bid": {"close_dollars": f"{mid - 0.01:.2f}"}, "yes_ask": {"close_dollars": f"{mid + 0.01:.2f}"}}
+        # 21.5 sits between 19.5 and 24.5; the market moves toward Over by tip
+        at_scan = {20: 0.62, 25: 0.38}[strike]
+        at_tip = {20: 0.68, 25: 0.44}[strike]
+        return {"candlesticks": [candle(self.scan_at + timedelta(minutes=30), at_scan),
+                                 candle(self.tip - timedelta(minutes=20), at_tip)]}
+
+
+def test_closing_line_check_from_kalshi(store):
+    from evscan.pp_clv import settle_pp_closing
+    pp_poll(store, FakeOdds(), ["nba"], ["player_points"], now=NOW)
+    kal = FakeKalshiCandles(NOW, TIP)
+    assert settle_pp_closing(store, kal, TIP + timedelta(hours=1)) == 1   # Cade isn't on Kalshi
+    close, move = store.execute("select closing_fair_prob, clv from edges where outcome = 'Zion Williamson Over'"
+                                ).fetchone()
+    assert move > 0.04 and 0.5 < close < 0.7

@@ -27,6 +27,8 @@ export type EdgeRow = {
   result?: 'won' | 'lost' | 'void' | null; // how the flagged bet turned out
   units?: number | null; // profit of a flat 1-unit stake
   settled_at?: string | null;
+  closing_fair_prob?: number | null;
+  clv?: number | null; // PrizePicks: move in the pick's chance from scan to tip-off
   tier?: 'edge' | 'best' | 'goblin' | 'demon' | null; // best: below the EV bar, kept so a scan always shows picks
 };
 

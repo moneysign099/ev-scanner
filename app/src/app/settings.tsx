@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { fetchStats } from '@/lib/api';
 import { ago } from '@/lib/format';
@@ -54,6 +54,25 @@ export default function SettingsScreen() {
             </Pressable>
           );
         })}
+      </View>
+
+      <Text style={[styles.h, { color: t.text }]}>Bankroll</Text>
+      <View style={[styles.box, { backgroundColor: t.card, borderColor: t.border }]}>
+        <Text style={{ color: t.muted }}>
+          Money set aside for PrizePicks. Suggested entries are 0.1–0.3% of it per slip, so one bad run can&apos;t
+          wipe it out.
+        </Text>
+        <TextInput
+          value={settings.bankroll ? String(settings.bankroll) : ''}
+          onChangeText={(v) => {
+            const n = Number(v.replace(/[^0-9.]/g, ''));
+            save({ ...settings, bankroll: n > 0 ? n : null });
+          }}
+          placeholder="e.g. 1000"
+          placeholderTextColor={t.muted}
+          keyboardType="decimal-pad"
+          style={[styles.input, { color: t.text, borderColor: t.border }]}
+        />
       </View>
 
       <Text style={[styles.h, { color: t.text }]}>Props to scan</Text>
@@ -133,5 +152,6 @@ const styles = StyleSheet.create({
   steps: { flexDirection: 'row', gap: 8 },
   step: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16 },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  input: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16 },
   option: { borderWidth: 1.5, borderRadius: 10, padding: 10, gap: 2 },
 });
