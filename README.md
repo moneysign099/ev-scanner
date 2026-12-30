@@ -120,6 +120,7 @@ server, plus a type check and lint of the app.
   PrizePicks sets. Only more results can confirm that.
 - Picks in the same game can win or lose together. That hasn't been measured, so
   slip values treat picks as independent.
+- The closing-line check is new and hasn't graded real picks yet.
 - Payouts can differ by lineup and state, which changes the break-even.
 - Sportsbook prices arrive through The Odds API and can lag.
 - Each stat uses one fixed spread of outcomes for every player.
