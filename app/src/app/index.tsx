@@ -103,7 +103,7 @@ export default function PicksScreen() {
             <ScanPanel settings={settings} onChange={update} onScanned={load} />
 
             <View style={styles.filterRow}>
-              <View>
+              <View style={{ flex: 1 }}>
                 <Text style={[styles.count, { color: t.text }]}>
                   {strong.length} {strong.length === 1 ? 'prop' : 'props'} with {Math.round(minEdge * 100)}%+ edge
                 </Text>
