@@ -3,8 +3,10 @@ import { useCallback, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { BuyTag } from '@/components/BuyTag';
+import { MoreLess } from '@/components/MoreLess';
 import { deleteBet, fetchBets, fetchModelRecord, fetchPendingPicks, setBetResult } from '@/lib/api';
 import { kalshiQuestion, pct, shortDate, signedMoney } from '@/lib/format';
+import { isPP, ppPick } from '@/lib/prizepicks';
 import { useTheme } from '@/lib/theme';
 import type { BetResult, BetRow, EdgeRow } from '@/lib/types';
 
@@ -19,6 +21,7 @@ type Item = {
   outcome: 'won' | 'lost' | 'pending' | 'void';
   amount?: string; // profit, for your own bets
   bet?: BetRow;
+  more?: boolean; // PrizePicks: More or Less
 };
 
 const SHOWN = 15;
@@ -26,6 +29,18 @@ const SHOWN = 15;
 const V2_START = '2026-12-30T03:00:00Z';
 
 function fromPick(e: EdgeRow): Item {
+  if (isPP(e)) {
+    const p = ppPick(e);
+    return {
+      key: e.edge_key,
+      side: null,
+      price: null,
+      more: p.more,
+      question: `${p.player} ${p.more ? 'more' : 'less'} than ${p.line} ${p.unit}`,
+      meta: `PrizePicks · ${e.sport.toUpperCase()} · ${shortDate(e.commence_time)} · scanned at ${pct(e.fair_prob, 1)} to hit (${pct(e.ev, 1, true)} edge)`,
+      outcome: (e.result as Item['outcome']) ?? 'pending',
+    };
+  }
   return {
     key: e.edge_key,
     side: e.kalshi_side,
@@ -86,9 +101,7 @@ export default function LogScreen() {
 
   // Scanned picks: by default only those that cleared the EV bar.
   const keep = (e: EdgeRow) =>
-    e.book === 'kalshi' &&
-    e.kalshi_ticker &&
-    (allPicks || e.tier !== 'best') &&
+    (isPP(e) ? allPicks || e.ev >= 0.01 : !!e.kalshi_ticker && (allPicks || e.tier !== 'best')) &&
     (allTime || e.first_seen_at >= V2_START);
   const items =
     tab === 'picks'
@@ -138,7 +151,7 @@ export default function LogScreen() {
           <ScopeChip label="Model 2.0" on={!allTime} onPress={() => setAllTime(false)} />
           <ScopeChip label="All time" on={allTime} onPress={() => setAllTime(true)} />
           {tab === 'picks' ? (
-            <ScopeChip label="+ below bar" on={allPicks} onPress={() => setAllPicks((a) => !a)} />
+            <ScopeChip label="+ under 1%" on={allPicks} onPress={() => setAllPicks((a) => !a)} />
           ) : null}
         </View>
       </View>
@@ -223,7 +236,11 @@ function Row({ item, first, onChanged }: { item: Item; first: boolean; onChanged
       style={[styles.row, !first && { borderTopColor: t.border, borderTopWidth: StyleSheet.hairlineWidth }]}
     >
       <View style={styles.rowTop}>
-        <BuyTag side={item.side} price={item.price} contracts={item.contracts} />
+        {item.more !== undefined ? (
+          <MoreLess more={item.more} />
+        ) : (
+          <BuyTag side={item.side} price={item.price} contracts={item.contracts} />
+        )}
         <View style={{ flex: 1 }} />
         {item.amount ? <Text style={{ color, fontWeight: '700' }}>{item.amount}</Text> : null}
         <View style={[styles.dot, { backgroundColor: color }]} />

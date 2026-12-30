@@ -214,9 +214,19 @@ def cmd_run_requests(args) -> int:
     from .bets import settle_bets, settle_edges
     k = KalshiClient()
     print(f"{settle_bets(store, k)} bets and {settle_edges(store, k)} flagged bets settled")
+    _settle_pp(store)
     for res in results:
         _print_result(res, args.tz)
     return 0
+
+
+def _settle_pp(store, now=None) -> None:
+    """Grade PrizePicks picks from ESPN box scores (free). Never fails the job."""
+    from .boxscores import settle_pp
+    try:
+        print(f"{settle_pp(store, now=now)} PrizePicks picks graded")
+    except Exception as exc:
+        print(f"PrizePicks grading skipped: {exc}")
 
 
 def cmd_settle(args) -> int:
@@ -228,6 +238,7 @@ def cmd_settle(args) -> int:
     k = KalshiClient()
     print(f"{store.settle_closing_lines(now)} closing lines, {settle_bets(store, k, now)} bets and "
           f"{settle_edges(store, k, now)} flagged bets settled")
+    _settle_pp(store, now)
     key = os.environ.get("ODDS_API_KEY", "")
     if key:                     # free /events call: today's game count for the app
         from .poller import count_slate

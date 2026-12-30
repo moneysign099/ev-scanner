@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { fetchScanRequest, fetchScanState, fetchSlate, requestScan } from '@/lib/api';
-import { ago, scanCost } from '@/lib/format';
+import { ago } from '@/lib/format';
+import { PP_MARKETS } from '@/lib/prizepicks';
 import { ALL_SPORTS, type Settings } from '@/lib/settings';
 import { useTheme } from '@/lib/theme';
 import type { ScanRequestRow } from '@/lib/types';
@@ -30,8 +31,9 @@ export function ScanPanel({ settings, onChange, onScanned }: Props) {
   // what a whole-day scan costs: game lines per sport with games, plus props per game
   const known = slate !== null && settings.scanSports.every((s) => s in slate);
   const games = known ? settings.scanSports.reduce((n, s) => n + (slate[s] ?? 0), 0) : null;
-  const withGames = known ? settings.scanSports.filter((s) => (slate[s] ?? 0) > 0).length : settings.scanSports.length;
-  const cost = scanCost(withGames, settings.props ? (games ?? 0) : 0);
+  // PrizePicks scan: 1 credit per prop type per game
+  const typesFor = (s: string) => (PP_MARKETS[s] ?? []).filter((m) => settings.ppMarkets.includes(m.key)).length;
+  const cost = known ? settings.scanSports.reduce((n, s) => n + (slate[s] ?? 0) * typesFor(s), 0) : 0;
   const tooFew = creditsLeft !== null && creditsLeft - cost < 20;
 
   const follow = useCallback(
@@ -84,7 +86,7 @@ export function ScanPanel({ settings, onChange, onScanned }: Props) {
   const scan = async () => {
     setError(null);
     try {
-      const r = await requestScan(settings.scanSports, settings.props);
+      const r = await requestScan(settings.scanSports, settings.ppMarkets);
       setReq(r);
       if (r.status === 'error') return;
       follow(r);
@@ -107,12 +109,6 @@ export function ScanPanel({ settings, onChange, onScanned }: Props) {
             const on = settings.scanSports.includes(s);
             return <Chip key={s} label={s.toUpperCase()} on={on} disabled={busy} onPress={() => toggleSport(s)} />;
           })}
-          <Chip
-            label="Props"
-            on={settings.props}
-            disabled={busy}
-            onPress={() => onChange({ ...settings, props: !settings.props })}
-          />
         </View>
         <Text style={{ color: t.muted, fontSize: 13 }}>
           {creditsLeft !== null ? `${creditsLeft} credits` : ''}
@@ -135,8 +131,8 @@ export function ScanPanel({ settings, onChange, onScanned }: Props) {
               ? 'Scanning…'
               : 'Starting scan…'
             : known
-              ? `Scan ${games ?? ''} ${games === 1 ? 'game' : 'games'} today · ~${cost} credits`
-              : `Scan today's games · ${3 * settings.scanSports.length}${settings.props ? '+' : ''} credits`}
+              ? `Scan props · ${games ?? 0} ${games === 1 ? 'game' : 'games'} · ~${cost} credits`
+              : `Scan today's props`}
         </Text>
       </Pressable>
 

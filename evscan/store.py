@@ -222,7 +222,8 @@ do $$ begin
     drop policy if exists anon_request on scan_requests;
     create policy anon_request on scan_requests for insert to anon with check (
         status = 'pending' and props_games between 0 and 30 and props_markets between 1 and 3
-        and sports ~ '^[a-z]+(,[a-z]+)*$');
+        and sports ~ '^[a-z]+(,[a-z]+)*$' and mode in ('kalshi', 'prizepicks')
+        and (markets is null or markets ~ '^[a-z_]+(,[a-z_]+)*$'));
     -- the bet log belongs to the app's one user, who logs, edits and deletes bets
     drop policy if exists anon_all on bets;
     create policy anon_all on bets for all to anon using (true) with check (true);
@@ -313,6 +314,8 @@ class Store:
         ("edges", "settled_at", "{ts}"),
         ("edges", "tier", "text"),            # null/edge: cleared the EV bar; best: best of the rest
         ("scan_requests", "day_scan", "integer not null default 0"),  # 1: every game left today
+        ("scan_requests", "mode", "text not null default 'kalshi'"),  # kalshi or prizepicks
+        ("scan_requests", "markets", "text"),  # prizepicks: prop markets, comma separated
     ]
 
     def init_schema(self):
@@ -361,19 +364,24 @@ class Store:
 
     # -- scan requests from the app ---------------------------------------
     def add_request(self, sports: list[str], props_games: int = 0, props_markets: int = 1,
-                    day_scan: bool = False) -> int:
-        cur = self.execute("insert into scan_requests (sports, props_games, props_markets, day_scan) "
-                           "values (?, ?, ?, ?)" + (" returning id" if self.is_pg else ""),
-                           (",".join(sports), props_games, props_markets, int(day_scan)))
+                    day_scan: bool = False, mode: str = "kalshi", markets: list[str] | None = None
+                    ) -> int:
+        cur = self.execute("insert into scan_requests (sports, props_games, props_markets, day_scan, "
+                           "mode, markets) values (?, ?, ?, ?, ?, ?)"
+                           + (" returning id" if self.is_pg else ""),
+                           (",".join(sports), props_games, props_markets, int(day_scan), mode,
+                            ",".join(markets) if markets else None))
         rid = cur.fetchone()[0] if self.is_pg else cur.lastrowid
         self.commit()
         return rid
 
     def pending_requests(self) -> list[dict]:
-        rows = self.execute("""select id, sports, props_games, props_markets, day_scan
+        rows = self.execute("""select id, sports, props_games, props_markets, day_scan, mode, markets
                                from scan_requests where status = 'pending' order by id""").fetchall()
         return [{"id": r[0], "sports": [s for s in (r[1] or "").split(",") if s],
-                 "props_games": r[2], "props_markets": r[3], "day_scan": r[4]} for r in rows]
+                 "props_games": r[2], "props_markets": r[3], "day_scan": r[4],
+                 "mode": r[5] or "kalshi", "markets": [m for m in (r[6] or "").split(",") if m]}
+                for r in rows]
 
     def save_slate(self, counts: dict[str, int], now: datetime):
         for sport, n in counts.items():
@@ -435,6 +443,22 @@ class Store:
         return self.execute("""select edge_key, kalshi_ticker, kalshi_side, decimal_odds from edges
                                where book = 'kalshi' and result is null and kalshi_ticker is not null
                                  and commence_time <= ?""", (now,)).fetchall()
+
+    def unsettled_pp(self, started_before: datetime) -> list[dict]:
+        """PrizePicks picks with no result whose game started before the given time."""
+        rows = self.execute("""select edge_key, event_id, sport, commence_time, home_team, away_team,
+                                      market, outcome, point from edges
+                               where book = 'prizepicks' and result is null
+                                 and commence_time <= ?""", (started_before,)).fetchall()
+        keys = ["edge_key", "event_id", "sport", "commence_time", "home_team", "away_team",
+                "market", "outcome", "point"]
+        out = []
+        for r in rows:
+            d = dict(zip(keys, r))
+            if isinstance(d["commence_time"], str):
+                d["commence_time"] = datetime.fromisoformat(d["commence_time"])
+            out.append(d)
+        return out
 
     def settle_edge(self, key: str, result: str, units: float, at: datetime):
         self.execute("update edges set result = ?, units = ?, settled_at = ? where edge_key = ?",

@@ -15,7 +15,7 @@ export default function RootLayout() {
           contentStyle: { backgroundColor: t.bg },
         }}
       >
-        <Stack.Screen name="index" options={{ title: 'Kalshi picks' }} />
+        <Stack.Screen name="index" options={{ title: 'PrizePicks props' }} />
         <Stack.Screen name="edge/[key]" options={{ title: 'Pick' }} />
         <Stack.Screen name="settings" options={{ title: 'Settings' }} />
         <Stack.Screen name="bets" options={{ title: 'Results' }} />
