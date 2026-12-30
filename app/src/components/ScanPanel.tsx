@@ -33,7 +33,8 @@ export function ScanPanel({ settings, onChange, onScanned }: Props) {
   const games = known ? settings.scanSports.reduce((n, s) => n + (slate[s] ?? 0), 0) : null;
   // PrizePicks scan: 1 credit per prop type per game
   const typesFor = (s: string) => (PP_MARKETS[s] ?? []).filter((m) => settings.ppMarkets.includes(m.key)).length;
-  const cost = known ? settings.scanSports.reduce((n, s) => n + (slate[s] ?? 0) * typesFor(s), 0) : 0;
+  const perType = settings.altLines ? 2 : 1; // goblins/demons are a second market per prop type
+  const cost = known ? settings.scanSports.reduce((n, s) => n + (slate[s] ?? 0) * typesFor(s) * perType, 0) : 0;
   const tooFew = creditsLeft !== null && creditsLeft - cost < 20;
 
   const follow = useCallback(
@@ -86,7 +87,7 @@ export function ScanPanel({ settings, onChange, onScanned }: Props) {
   const scan = async () => {
     setError(null);
     try {
-      const r = await requestScan(settings.scanSports, settings.ppMarkets);
+      const r = await requestScan(settings.scanSports, settings.altLines ? [...settings.ppMarkets, 'alt_lines'] : settings.ppMarkets);
       setReq(r);
       if (r.status === 'error') return;
       follow(r);

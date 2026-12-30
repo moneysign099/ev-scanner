@@ -148,3 +148,31 @@ def test_settle_pp_grades_only_finished_games(store):
     res = dict(store.execute("select outcome, result from edges").fetchall())
     assert res["Zion Williamson Over"] == "won"
     assert res["Cade Cunningham Under"] == "void"         # not in the box score
+
+
+def alt_quotes():
+    A = "player_points_alternate"
+    return [
+        # standard line 13.5 on PrizePicks; books' main lines at 13.5
+        q("prizepicks", "Duncan Robinson", "Over", 13.5, 1.73), q("prizepicks", "Duncan Robinson", "Under", 13.5, 1.73),
+        q("fanduel", "Duncan Robinson", "Over", 13.5, 1.87), q("fanduel", "Duncan Robinson", "Under", 13.5, 1.87),
+        q("draftkings", "Duncan Robinson", "Over", 13.5, 1.87), q("draftkings", "Duncan Robinson", "Under", 13.5, 1.87),
+        # PrizePicks goblin 9.5 and demons 15.5, 28.5 (More only)
+        q("prizepicks", "Duncan Robinson", "Over", 9.5, 1.73, A), q("prizepicks", "Duncan Robinson", "Over", 15.5, 2.0, A),
+        q("prizepicks", "Duncan Robinson", "Over", 28.5, 2.0, A),
+        # book alt ladders (Over only)
+        q("fanduel", "Duncan Robinson", "Over", 9.5, 1.18, A), q("fanduel", "Duncan Robinson", "Over", 19.5, 3.6, A),
+        q("draftkings", "Duncan Robinson", "Over", 9.5, 1.21, A), q("draftkings", "Duncan Robinson", "Over", 17.5, 2.67, A),
+    ]
+
+
+def test_goblins_and_demons_priced_from_book_alt_ladders():
+    from evscan.prizepicks import price_event, price_event_alts
+    picks, _ = price_event(alt_quotes(), "nba")
+    assert all(p.quote.point == 13.5 for p in picks)          # alt lines never enter the ranking
+    alts = {(k, e.quote.point): e for k, e in price_event_alts(alt_quotes(), "nba")}
+    assert set(alts) == {("goblin", 9.5), ("demon", 15.5)}     # 28.5: no book line near it
+    gob, dem = alts[("goblin", 9.5)], alts[("demon", 15.5)]
+    assert gob.quote.outcome == "Duncan Robinson Over" and gob.ev == 0.0
+    assert 0.75 < gob.fair_prob < 0.85                         # 1/1.18 and 1/1.21 less the 7% margin
+    assert 0.3 < dem.fair_prob < 0.5 and dem.fair_source == "2 books"

@@ -59,6 +59,19 @@ export default function SettingsScreen() {
       <Text style={[styles.h, { color: t.text }]}>Props to scan</Text>
       <View style={[styles.box, { backgroundColor: t.card, borderColor: t.border }]}>
         <Text style={{ color: t.muted }}>Each type costs 1 credit per game. More types, more picks.</Text>
+        <Pressable
+          onPress={() => save({ ...settings, altLines: !settings.altLines })}
+          accessibilityRole="switch"
+          accessibilityState={{ checked: settings.altLines }}
+          style={[styles.option, { borderColor: settings.altLines ? t.accent : t.border }]}
+        >
+          <Text style={{ color: t.text, fontWeight: '700' }}>
+            Goblins &amp; demons {settings.altLines ? '· on' : '· off'}
+          </Text>
+          <Text style={{ color: t.muted, fontSize: 13 }}>
+            PrizePicks&apos; alt lines. Doubles the cost: 1 more credit per type per game.
+          </Text>
+        </Pressable>
         {Object.entries(PP_MARKETS).map(([sport, markets]) => (
           <View key={sport} style={{ gap: 6 }}>
             <Text style={{ color: t.text, fontWeight: '700' }}>{sport.toUpperCase()}</Text>
