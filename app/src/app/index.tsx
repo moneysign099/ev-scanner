@@ -7,7 +7,7 @@ import { PPCard } from '@/components/PPCard';
 import { ScanPanel } from '@/components/ScanPanel';
 import { fetchLiveEdges, isDemo } from '@/lib/api';
 import { ago, money, pct } from '@/lib/format';
-import { MAX_PER_GAME, PP_MARKETS, SLIPS, bestSlip, isAlt, isPP, ppEdge, slipValue, stakeShare } from '@/lib/prizepicks';
+import { PP_MARKETS, SLIPS, bestSlip, isAlt, isPP, ppEdge, slipValue, stakeShare } from '@/lib/prizepicks';
 import { ALL_SPORTS, DEFAULT_SETTINGS, loadSettings, saveSettings, type Settings } from '@/lib/settings';
 import { useTheme } from '@/lib/theme';
 import type { EdgeRow } from '@/lib/types';
@@ -72,7 +72,7 @@ export default function PicksScreen() {
   const full = picked.length === SLIPS[slip].picks;
   // no slip unless every leg clears the bar: never pad it with weaker picks
   const best = full ? picked : [];
-  const value = full ? slipValue(best.map((e) => e.fair_prob), slip) : null;
+  const value = full ? slipValue(best, slip) : null;
   const share = value ? stakeShare(value.ev, value.sd) : 0;
   const bestKeys = new Set(best.map((e) => e.edge_key));
   const rest = strong.filter((e) => !bestKeys.has(e.edge_key));
@@ -188,8 +188,8 @@ export default function PicksScreen() {
                     {settings.bankroll ? ` (${pct(share, 1)} of your ${money(settings.bankroll)} bankroll)` : ' of your bankroll'}
                   </Text>
                   <Text style={{ color: t.muted, fontSize: 12 }}>
-                    Every leg clears the bar on its own, at most {MAX_PER_GAME} per game. Assumes legs are independent and
-                    standard payouts. The edge is unproven until picks beat the closing line, so keep entries small.
+                    Every leg clears the bar on its own, one per player{value.linked ? `; ${value.linked} pair${value.linked === 1 ? '' : 's'} here tend to split, which is counted` : ''}.
+                    Assumes standard payouts. The edge is unproven until picks beat the closing line, so keep entries small.
                   </Text>
                 </View>
                 {best.map((e, i) => (
@@ -201,7 +201,7 @@ export default function PicksScreen() {
                 <Text style={{ color: t.text, fontWeight: '700' }}>No {SLIPS[slip].label} worth playing right now</Text>
                 <Text style={{ color: t.muted, fontSize: 13 }}>
                   Only {picked.length} {picked.length === 1 ? 'prop clears' : 'props clear'} the bar (one per player, at
-                  most {MAX_PER_GAME} per game). Lines often move closer to tip-off, so scan again later.
+                  most 2 per NFL game). Lines often move closer to tip-off, so scan again later.
                 </Text>
               </View>
             ) : null}

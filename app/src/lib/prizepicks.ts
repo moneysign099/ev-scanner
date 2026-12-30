@@ -1,3 +1,4 @@
+import { hitCorr, hitDistribution } from '@/lib/correlation';
 import type { EdgeRow } from '@/lib/types';
 
 // Standard PrizePicks Flex payouts (check yours in the app; they can differ by
@@ -64,46 +65,44 @@ export function ppPick(e: EdgeRow): { player: string; more: boolean; line: numbe
 // Edge = fair chance minus the slip's break-even per pick.
 export const ppEdge = (e: EdgeRow, slip: SlipKey) => e.fair_prob - SLIPS[slip].breakEven;
 
-// Legs from the same game can win or lose together in ways we haven't measured
-// yet, so a slip takes at most this many from one game.
-export const MAX_PER_GAME = 2;
+// Measured from a season of box scores: NBA picks from different players in one
+// game are close to independent, so NBA slips have no per-game limit. In the
+// NFL a quarterback and his receivers win and lose together, and the feed
+// doesn't say who's on which team, so NFL slips take at most 2 per game.
+export const MAX_PER_GAME: Record<string, number> = { nfl: 2 };
 
 // The strongest picks for one slip: every leg clears the bar on its own, one per
-// player, at most MAX_PER_GAME per game (PrizePicks also needs two teams). Fewer
-// than the slip's size means there's no slip worth playing.
+// player, and no leg that tends to lose when another one wins (measured), unless
+// there aren't enough other legs. Fewer than the slip's size means no slip.
 export function bestSlip(picks: EdgeRow[], slip: SlipKey, minEdge: number): EdgeRow[] {
   const n = SLIPS[slip].picks;
+  const pool = [...picks].sort((a, b) => b.fair_prob - a.fair_prob).filter((e) => ppEdge(e, slip) >= minEdge);
   const out: EdgeRow[] = [];
-  const players = new Set<string>();
-  const perGame = new Map<string, number>();
-  for (const e of [...picks].sort((a, b) => b.fair_prob - a.fair_prob)) {
-    if (ppEdge(e, slip) < minEdge) break;
-    const p = ppPick(e).player;
-    if (players.has(p) || (perGame.get(e.event_id) ?? 0) >= MAX_PER_GAME) continue;
-    out.push(e);
-    players.add(p);
-    perGame.set(e.event_id, (perGame.get(e.event_id) ?? 0) + 1);
-    if (out.length === n) break;
+  for (const strict of [true, false]) {
+    for (const e of pool) {
+      if (out.length === n) break;
+      if (out.includes(e)) continue;
+      const p = ppPick(e).player;
+      const sameGame = out.filter((o) => o.event_id === e.event_id).length;
+      if (out.some((o) => ppPick(o).player === p)) continue;
+      if (sameGame >= (MAX_PER_GAME[e.sport] ?? Infinity)) continue;
+      if (strict && out.some((o) => hitCorr(o, e) < 0)) continue;
+      out.push(e);
+    }
   }
   return out;
 }
 
-// The slip's return per $1 entered, treating legs as independent: chance of
-// each number of hits, times the payout for it.
-export function slipValue(probs: number[], slip: SlipKey): { ev: number; sd: number; allHit: number } {
-  let dist = [1];
-  for (const p of probs) {
-    const next = new Array(dist.length + 1).fill(0);
-    dist.forEach((q, k) => {
-      next[k] += q * (1 - p);
-      next[k + 1] += q * p;
-    });
-    dist = next;
-  }
+// The slip's return per $1 entered: chance of each number of hits (counting
+// measured pairs that work against each other), times the payout for it.
+export function slipValue(legs: EdgeRow[], slip: SlipKey): { ev: number; sd: number; allHit: number; linked: number } {
+  const dist = hitDistribution(legs);
   const pay = SLIPS[slip].payout as Record<number, number>;
   const mean = dist.reduce((s, q, k) => s + q * (pay[k] ?? 0), 0);
   const second = dist.reduce((s, q, k) => s + q * (pay[k] ?? 0) ** 2, 0);
-  return { ev: mean - 1, sd: Math.sqrt(Math.max(second - mean * mean, 0)), allHit: dist[dist.length - 1] };
+  let linked = 0;
+  legs.forEach((a, i) => legs.slice(i + 1).forEach((b) => (linked += hitCorr(a, b) < 0 ? 1 : 0)));
+  return { ev: mean - 1, sd: Math.sqrt(Math.max(second - mean * mean, 0)), allHit: dist[dist.length - 1], linked };
 }
 
 // Entry size as a share of bankroll: a quarter of the Kelly stake (edge over
